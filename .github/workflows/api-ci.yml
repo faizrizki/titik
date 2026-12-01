@@ -1,0 +1,40 @@
+name: api-ci
+on:
+  push:
+    branches: [main]
+    paths: ["titik_api/**", ".github/workflows/api-ci.yml"]
+  pull_request:
+    paths: ["titik_api/**", ".github/workflows/api-ci.yml"]
+
+defaults:
+  run:
+    working-directory: titik_api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: titik, POSTGRES_PASSWORD: titik, POSTGRES_DB: titik }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U titik" --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://titik:titik@localhost:5432/titik?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: titik_api/go.mod
+          cache-dependency-path: titik_api/go.sum
+      - run: go vet ./...
+      - run: go test -race -cover ./...
+      - name: Lint OpenAPI
+        run: npx --yes @redocly/cli@latest lint openapi/openapi.yaml
+  build-image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t titik-api:${{ github.sha }} titik_api
