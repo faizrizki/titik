@@ -17,6 +17,11 @@ class BusinessRuleException implements Exception {
   String toString() => message;
 }
 
+/// PIN manajer ditolak (salah / terlalu banyak percobaan).
+class BadPinException extends BusinessRuleException {
+  const BadPinException(super.message);
+}
+
 /// Ringkasan angka satu shift.
 class ShiftSummary {
   const ShiftSummary({
@@ -52,6 +57,9 @@ class AppState extends ChangeNotifier {
 
   AuthApi? auth;
   PaymentGateway? gateway;
+
+  /// Bila diisi, void/retur disetujui online: PIN manajer diverifikasi server.
+  ReturnApi? returns;
   SyncService? sync;
 
   // ---------- data (hidrasi dari database lokal) ----------
@@ -67,6 +75,10 @@ class AppState extends ChangeNotifier {
   final List<AuditEntry> audit = [];
   final List<OutboxItem> _outbox = [];
   final Map<String, String> cursors = {};
+
+  /// Tenant pemilik data lokal. Tetap diingat setelah sesi hilang (token tak
+  /// terbaca) atau keluar, supaya data usaha lain tidak bercampur saat login.
+  String? _dataTenant;
   int _orderSeq = 0;
   int _outboxSeq = 0;
   DateTime? lastSyncAt;
@@ -109,8 +121,11 @@ class AppState extends ChangeNotifier {
       ..sort((a, b) => a.seq.compareTo(b.seq));
     for (final m in await store.readAll(T.meta)) {
       final id = m['id'] as String;
-      if (id == 'session') {
+      if (id == 'tenant') {
+        _dataTenant = m['value'] as String?;
+      } else if (id == 'session') {
         session = Session.fromJson((m['profile'] as Map).cast<String, dynamic>());
+        _dataTenant ??= session!.tenantId; // data dari versi lama belum punya catatan tenant
       } else if (id == 'seq') {
         _orderSeq = (m['order'] as num).toInt();
         _outboxSeq = (m['outbox'] as num).toInt();
@@ -143,7 +158,15 @@ class AppState extends ChangeNotifier {
     final api = auth;
     if (api == null) throw StateError('Layanan auth belum dikonfigurasi');
     final (sess, tok) = await api.login(email, password);
-    if (session != null && session!.tenantId != sess.tenantId) {
+    // Data lokal milik tenant lain (atau asal tak diketahui) tidak boleh bercampur
+    // dengan akun ini, termasuk bila sesi sebelumnya sudah hilang.
+    final known = session?.tenantId ?? _dataTenant;
+    final hasData = _products.isNotEmpty ||
+        txns.isNotEmpty ||
+        shifts.isNotEmpty ||
+        _outbox.isNotEmpty ||
+        cursors.isNotEmpty;
+    if (hasData && known != sess.tenantId) {
       if (_outbox.isNotEmpty) {
         throw const BusinessRuleException(
             'Masih ada data belum terkirim dari usaha lain di perangkat ini.');
@@ -151,7 +174,11 @@ class AppState extends ChangeNotifier {
       await _wipeLocal();
     }
     await tokens.write(tok);
-    await store.apply([Op.put(T.meta, 'session', {'id': 'session', 'profile': sess.toJson()})]);
+    await store.apply([
+      Op.put(T.meta, 'session', {'id': 'session', 'profile': sess.toJson()}),
+      Op.put(T.meta, 'tenant', {'id': 'tenant', 'value': sess.tenantId}),
+    ]);
+    _dataTenant = sess.tenantId;
     session = sess;
     notifyListeners();
   }
@@ -163,7 +190,11 @@ class AppState extends ChangeNotifier {
     final t = await tokens.read();
     if (t != null) unawaited(auth?.logout(t.refresh) ?? Future.value());
     await tokens.clear();
-    await store.apply([const Op.del(T.meta, 'session')]);
+    await store.apply([
+      const Op.del(T.meta, 'session'),
+      if (session != null)
+        Op.put(T.meta, 'tenant', {'id': 'tenant', 'value': session!.tenantId}),
+    ]);
     session = null;
     cart.clear();
     lineDiscounts.clear();
@@ -183,6 +214,7 @@ class AppState extends ChangeNotifier {
     audit.clear();
     _outbox.clear();
     cursors.clear();
+    _dataTenant = null;
     _orderSeq = 0;
     _outboxSeq = 0;
     lastSyncAt = null;
@@ -569,12 +601,8 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  Future<Refund> applyReturn(ReturnRequest r, Approver approver) async {
-    final sess = session;
-    if (sess == null) throw StateError('Belum masuk');
-    if (!sess.approvers.any((a) => a.id == approver.id)) {
-      throw const BusinessRuleException('Persetujuan bukan dari manajer terdaftar.');
-    }
+  /// Validasi aturan bisnis pengajuan; mengembalikan transaksi asli dan item.
+  (Txn, Map<String, int>) _checkReturn(ReturnRequest r) {
     if (r.reason.trim().isEmpty) throw const BusinessRuleException('Alasan wajib diisi.');
     final orig = txn(r.txnId);
     if (orig.status == TxnStatus.voided) {
@@ -593,8 +621,55 @@ class AppState extends ChangeNotifier {
         throw const BusinessRuleException('Jumlah retur melebihi jumlah yang dibeli.');
       }
     }
-    final amount = r.fullVoid ? orig.returnableValue : refundValue(orig, items);
-    if (amount <= 0 || amount > orig.returnableValue) {
+    return (orig, items);
+  }
+
+  /// Void/retur online: server memverifikasi PIN manajer dan menghitung nilai
+  /// retur. Dipakai saat [returns] terpasang. Pengajuan yang sama (id sama)
+  /// aman diulang bila jaringan putus setelah server menerima.
+  Future<Refund> applyReturnOnline(ReturnRequest r, String pin) async {
+    final api = returns;
+    final sess = session;
+    if (api == null || sess == null) throw StateError('Retur online tidak tersedia');
+    final (orig, items) = _checkReturn(r);
+    if (!orig.synced) {
+      throw const BusinessRuleException(
+          'Transaksi belum terkirim ke server. Sinkronkan dulu, lalu ajukan retur.');
+    }
+    final RemoteReturn res;
+    try {
+      res = await api.submitReturn(
+          refundId: r.id,
+          orderUuid: orig.uuid,
+          fullVoid: r.fullVoid,
+          items: items,
+          reason: r.reason.trim(),
+          pin: pin);
+    } on SyncException catch (e) {
+      if (e.status == 403) throw const BadPinException('PIN manajer salah.');
+      if (e.status == 429) {
+        throw const BadPinException('Terlalu banyak percobaan. Coba lagi sebentar.');
+      }
+      if (!e.permanent) {
+        throw BusinessRuleException('Retur butuh koneksi internet. ${e.message}');
+      }
+      throw BusinessRuleException(e.message);
+    }
+    return applyReturn(r, Approver(id: '', name: res.approvedBy, salt: '', pinHash: ''),
+        remote: res);
+  }
+
+  Future<Refund> applyReturn(ReturnRequest r, Approver approver, {RemoteReturn? remote}) async {
+    final sess = session;
+    if (sess == null) throw StateError('Belum masuk');
+    if (remote == null && !sess.approvers.any((a) => a.id == approver.id)) {
+      throw const BusinessRuleException('Persetujuan bukan dari manajer terdaftar.');
+    }
+    final (orig, items) = _checkReturn(r);
+    // Nilai dari server adalah acuan resmi; offline dihitung lokal.
+    final amount =
+        remote?.amount ?? (r.fullVoid ? orig.returnableValue : refundValue(orig, items));
+    if (amount <= 0 || (remote == null && amount > orig.returnableValue)) {
       throw const BusinessRuleException('Nilai retur tidak valid.');
     }
 
@@ -605,7 +680,7 @@ class AppState extends ChangeNotifier {
     clone.status = r.fullVoid ? TxnStatus.voided : TxnStatus.returned;
 
     final refund = Refund(
-      uuid: _uuid.v4(),
+      uuid: r.id,
       orderUuid: orig.uuid,
       fullVoid: r.fullVoid,
       items: items,
@@ -627,6 +702,7 @@ class AppState extends ChangeNotifier {
           delta: e.value,
           refId: refund.uuid,
           time: refund.time,
+          synced: remote != null,
         )
     ];
     final entry = AuditEntry(
@@ -639,17 +715,19 @@ class AppState extends ChangeNotifier {
       after: {'status': clone.status.name, 'refunded': clone.refunded},
       detail: refund.reason,
     );
-    final ob = _newOutbox('refund', refund.uuid, {
-      ...refund.toJson(),
-      'audit': entry.toJson(),
-    });
+    final ob = remote != null
+        ? null
+        : _newOutbox('refund', refund.uuid, {
+            ...refund.toJson(),
+            'audit': entry.toJson(),
+          });
     await store.apply([
       Op.put(T.orders, orig.uuid, clone.toJson()),
       Op.put(T.refunds, refund.uuid, refund.toJson()),
       for (final m in mv) Op.put(T.movements, m.uuid, m.toJson()),
       Op.put(T.audit, entry.uuid, entry.toJson()),
-      Op.put(T.outbox, ob.seq.toString(), ob.toJson()),
-      _seqOp,
+      if (ob != null) Op.put(T.outbox, ob.seq.toString(), ob.toJson()),
+      if (ob != null) _seqOp,
     ]);
     orig
       ..status = clone.status
@@ -661,7 +739,13 @@ class AppState extends ChangeNotifier {
       stock[m.productId] = (stock[m.productId] ?? 0) + m.delta;
     }
     audit.add(entry);
-    _outbox.add(ob);
+    if (ob != null) _outbox.add(ob);
+    if (remote != null) {
+      for (final m in mv) {
+        _serverStock[m.productId] = (_serverStock[m.productId] ?? 0) + m.delta;
+      }
+      _recomputeStock();
+    }
     notifyListeners();
     sync?.kick();
     return refund;

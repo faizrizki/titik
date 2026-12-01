@@ -1,0 +1,362 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+
+import '../core/pricing.dart';
+import 'backend.dart';
+import 'models.dart';
+
+/// Klien untuk `titik_api` (Go). Menerjemahkan model aplikasi (outbox, kursor
+/// per jenis data) ke kontrak server di `titik_api/openapi/openapi.yaml`:
+///
+///   POST /v1/auth/login           -> access_token + refresh_token
+///   POST /v1/auth/refresh|logout  -> rotasi / pencabutan refresh token
+///   GET  /v1/profile              -> nama usaha, cabang, pajak
+///   POST /v1/sync/push {ops[]}    <- outbox: shift -> shift.open|shift.close,
+///                                    order -> transaction.create
+///   GET  /v1/products?since_rev=  -> katalog (delta, kursor = rev)
+///   GET  /v1/stock                -> saldo stok cabang (snapshot penuh)
+///
+/// Retur: POST /v1/transactions/{id}/returns (online; PIN diverifikasi server).
+/// Profil: GET /v1/profile (nama usaha, cabang, pajak) saat login.
+/// Belum didukung server: QRIS.
+class TitikApiBackend implements SyncApi, AuthApi, PaymentGateway, ReturnApi {
+  TitikApiBackend({required this.baseUrl, required this.tokens, http.Client? client})
+      : _c = client ?? http.Client();
+
+  final String baseUrl;
+  final TokenStore tokens;
+  final http.Client _c;
+  static const _timeout = Duration(seconds: 20);
+
+  Uri _u(String path, [Map<String, String>? q]) {
+    final base = Uri.parse(baseUrl);
+    final prefix = base.path.endsWith('/') ? base.path.substring(0, base.path.length - 1) : base.path;
+    return base.replace(path: '$prefix$path', queryParameters: q);
+  }
+
+  /// 5xx/408/429 sementara (diulang); 4xx lain permanen; 401 = sesi berakhir
+  /// (sementara: data tetap aman di outbox sampai pengguna masuk lagi).
+  SyncException _fail(http.Response r) {
+    var msg = 'HTTP ${r.statusCode}';
+    try {
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
+      final e = j is Map ? j['error'] : null;
+      if (e is Map && e['message'] != null) {
+        msg = '${e['message']}';
+      } else if (e is String) {
+        msg = e;
+      }
+    } catch (_) {}
+    if (r.statusCode == 401) {
+      return SyncException(msg, status: 401, authExpired: true);
+    }
+    final transient = r.statusCode >= 500 || r.statusCode == 408 || r.statusCode == 429;
+    return SyncException(msg, permanent: !transient, status: r.statusCode);
+  }
+
+  Future<http.Response> _once(Future<http.Response> Function(Map<String, String> h) f,
+      {required bool auth}) async {
+    final h = {'content-type': 'application/json'};
+    if (auth) {
+      final t = await tokens.read();
+      if (t == null) {
+        throw const SyncException('Sesi berakhir. Masuk kembali.', status: 401, authExpired: true);
+      }
+      h['authorization'] = 'Bearer ${t.access}';
+    }
+    final http.Response r;
+    try {
+      r = await f(h).timeout(_timeout);
+    } on SocketException {
+      throw const SyncException('Tidak ada koneksi');
+    } on TimeoutException {
+      throw const SyncException('Server tidak merespons');
+    } on http.ClientException {
+      throw const SyncException('Tidak ada koneksi');
+    }
+    if (r.statusCode >= 200 && r.statusCode < 300) return r;
+    throw _fail(r);
+  }
+
+  Future<AuthTokens>? _refreshing;
+
+  /// Menyegarkan token; permintaan serentak berbagi satu panggilan karena
+  /// refresh token sekali pakai (pemakaian ganda dianggap pencurian oleh server).
+  Future<AuthTokens> _renew() {
+    return _refreshing ??= () async {
+      try {
+        final t = await tokens.read();
+        if (t == null || t.refresh.isEmpty) {
+          throw const SyncException('Sesi berakhir. Masuk kembali.',
+              status: 401, authExpired: true);
+        }
+        final n = await refresh(t.refresh);
+        await tokens.write(n);
+        return n;
+      } finally {
+        _refreshing = null;
+      }
+    }();
+  }
+
+  Future<http.Response> _send(Future<http.Response> Function(Map<String, String> h) f,
+      {bool auth = true}) async {
+    try {
+      return await _once(f, auth: auth);
+    } on SyncException catch (e) {
+      if (!auth || !e.authExpired) rethrow;
+      // access token kedaluwarsa: tukar refresh token lalu ulangi sekali.
+      await _renew(); // gagal 401 = sesi benar-benar berakhir; galat jaringan = sementara
+      return _once(f, auth: auth);
+    }
+  }
+
+  Map<String, dynamic> _json(http.Response r) =>
+      jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+
+  // ---------- auth ----------
+
+  @override
+  Future<(Session, AuthTokens)> login(String email, String password) async {
+    final r = await _send(
+        (h) => _c.post(_u('/v1/auth/login'),
+            headers: h, body: jsonEncode({'email': email.trim(), 'password': password})),
+        auth: false);
+    final j = _json(r);
+    final u = (j['user'] as Map).cast<String, dynamic>();
+    final tok = AuthTokens(j['access_token'] as String, (j['refresh_token'] as String?) ?? '');
+    // Profil usaha/cabang. Token belum tersimpan, jadi dikirim langsung.
+    var business = 'titik', branch = 'Cabang';
+    var taxBps = 0;
+    try {
+      final pr = await _send(
+          (h) => _c.get(_u('/v1/profile'),
+              headers: {...h, 'authorization': 'Bearer ${tok.access}'}),
+          auth: false);
+      final pj = _json(pr);
+      business = (pj['business_name'] as String?) ?? business;
+      branch = (pj['branch_name'] as String?) ?? branch;
+      taxBps = (pj['tax_bps'] as num?)?.toInt() ?? 0;
+    } on SyncException {
+      // Server lama tanpa /v1/profile atau gangguan sesaat: login tetap berhasil.
+    }
+    final sess = Session(
+      userId: u['id'] as String,
+      name: u['name'] as String,
+      role: u['role'] as String,
+      tenantId: u['tenant_id'] as String,
+      branchId: u['branch_id'] as String,
+      businessName: business,
+      branchName: branch,
+      taxBps: taxBps,
+      approvers: const [], // PIN manajer diverifikasi di server, bukan di perangkat
+    );
+    return (sess, tok);
+  }
+
+  @override
+  Future<AuthTokens> refresh(String refreshToken) async {
+    final r = await _once(
+        (h) => _c.post(_u('/v1/auth/refresh'),
+            headers: h, body: jsonEncode({'refresh_token': refreshToken})),
+        auth: false);
+    final j = _json(r);
+    return AuthTokens(j['access_token'] as String, j['refresh_token'] as String);
+  }
+
+  @override
+  Future<void> logout(String refreshToken) async {
+    if (refreshToken.isEmpty) return;
+    try {
+      await _once(
+          (h) => _c.post(_u('/v1/auth/logout'),
+              headers: h, body: jsonEncode({'refresh_token': refreshToken})),
+          auth: false);
+    } on SyncException {
+      // Pencabutan di server best-effort; token lokal tetap dihapus.
+    }
+  }
+
+  // ---------- push ----------
+
+  /// Terjemahan satu item outbox ke operasi server; null = tidak didukung.
+  static Map<String, dynamic>? toOp(OutboxItem item) {
+    final p = item.payload;
+    switch (item.type) {
+      case 'shift':
+        final closed = p['closedAt'] != null;
+        return {
+          'op_id': _opId(item, closed ? 'close' : 'open'),
+          'type': closed ? 'shift.close' : 'shift.open',
+          'payload': closed
+              ? {
+                  'id': p['uuid'],
+                  'closing_cash': p['closingCash'],
+                  'closed_at': _iso(p['closedAt']),
+                }
+              : {
+                  'id': p['uuid'],
+                  'opening_cash': p['openingCash'],
+                  'opened_at': _iso(p['openedAt']),
+                },
+        };
+      case 'order':
+        return {
+          'op_id': item.id,
+          'type': 'transaction.create',
+          'payload': {
+            'id': p['uuid'],
+            'shift_id': p['shiftId'],
+            'number': p['number'],
+            'method': p['method'],
+            'discount': p['discountTotal'], // total: diskon item + diskon transaksi
+            'tax': p['tax'] ?? 0,
+            'paid': p['paid'],
+            'created_at': p['createdAt'],
+            'lines': [
+              for (final l in (p['items'] as List).cast<Map>())
+                {
+                  'product_id': l['productId'],
+                  'qty': l['qty'],
+                  'unit_price': l['unitPrice'],
+                  // Server butuh diskon item per baris agar retur dihitung proporsional
+                  // persis seperti di aplikasi.
+                  'line_discount': PriceLine(
+                    (l['unitPrice'] as num).toInt(),
+                    (l['qty'] as num).toInt(),
+                    Discount.fromJson((l['discount'] as Map?)?.cast<String, dynamic>()),
+                  ).discountAmount,
+                }
+            ],
+          },
+        };
+    }
+    return null;
+  }
+
+  /// Shift dikirim dua kali (buka, tutup) dengan UUID entitas yang sama; op_id
+  /// harus unik per operasi tetapi stabil saat dikirim ulang.
+  static String _opId(OutboxItem item, String suffix) => _uuidFrom('${item.id}:$suffix');
+
+  /// UUID deterministik dari teks (bentuk v4 valid) agar op_id stabil.
+  static String _uuidFrom(String s) {
+    final b = md5.convert(utf8.encode(s)).bytes.toList();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    final x = b.map((e) => e.toRadixString(16).padLeft(2, '0')).join();
+    return '${x.substring(0, 8)}-${x.substring(8, 12)}-${x.substring(12, 16)}-'
+        '${x.substring(16, 20)}-${x.substring(20)}';
+  }
+
+  static String _iso(Object? ms) =>
+      DateTime.fromMillisecondsSinceEpoch((ms as num).toInt(), isUtc: true).toIso8601String();
+
+  @override
+  Future<PushResult> push(OutboxItem item) async {
+    final op = toOp(item);
+    if (op == null) {
+      throw SyncException('Jenis data "${item.type}" belum didukung server', permanent: true);
+    }
+    final r = await _send((h) => _c.post(_u('/v1/sync/push'),
+        headers: h, body: jsonEncode({'ops': [op]})));
+    final results = (_json(r)['results'] as List).cast<Map>();
+    if (results.isEmpty) throw const SyncException('Respons server kosong');
+    final res = results.first;
+    final msg = (res['message'] as String?) ?? (res['code'] as String?) ?? 'ditolak server';
+    switch (res['status']) {
+      case 'applied':
+        return const PushResult();
+      case 'duplicate':
+        return const PushResult(duplicate: true);
+      default: // rejected | error
+        throw SyncException(msg, permanent: res['retryable'] != true);
+    }
+  }
+
+  // ---------- pull ----------
+
+  @override
+  Future<ChangePage> changes(String kind, String? cursor, {int limit = 200}) async {
+    switch (kind) {
+      case SyncKind.product:
+        final since = int.tryParse(cursor ?? '') ?? 0;
+        final r = await _send(
+            (h) => _c.get(_u('/v1/products', {'since_rev': '$since'}), headers: h));
+        final j = _json(r);
+        final items = <Map<String, dynamic>>[];
+        final deleted = <String>[];
+        for (final e in (j['items'] as List).cast<Map>()) {
+          final p = e.cast<String, dynamic>();
+          if (p['active'] == false) {
+            deleted.add(p['id'] as String); // nonaktif = hilang dari katalog kasir
+          } else {
+            items.add({
+              'id': p['id'],
+              'sku': p['sku'],
+              'name': p['name'],
+              'category': p['category'],
+              'price': p['price'],
+            });
+          }
+        }
+        final rev = (j['rev'] as num).toInt();
+        return ChangePage(
+            items: items,
+            deletedIds: deleted,
+            nextCursor: rev > since ? '$rev' : null,
+            hasMore: false);
+      case SyncKind.stock:
+        // Server hanya menyediakan snapshot penuh, bukan delta.
+        final r = await _send((h) => _c.get(_u('/v1/stock'), headers: h));
+        final lv = ((_json(r)['levels'] as Map?) ?? const {}).cast<String, dynamic>();
+        return ChangePage(items: [
+          for (final e in lv.entries) {'productId': e.key, 'balance': (e.value as num).toInt()}
+        ]);
+      default:
+        // Kategori ikut di dalam produk; harga ikut di dalam produk.
+        return const ChangePage();
+    }
+  }
+
+  // ---------- retur ----------
+
+  @override
+  Future<RemoteReturn> submitReturn({
+    required String refundId,
+    required String orderUuid,
+    required bool fullVoid,
+    required Map<String, int> items,
+    required String reason,
+    required String pin,
+  }) async {
+    final r = await _send((h) => _c.post(_u('/v1/transactions/$orderUuid/returns'),
+        headers: h,
+        body: jsonEncode({
+          'id': refundId,
+          'kind': fullVoid ? 'void' : 'partial',
+          if (!fullVoid)
+            'items': [
+              for (final e in items.entries) {'product_id': e.key, 'qty': e.value}
+            ],
+          'reason': reason,
+          'manager_pin': pin,
+        })));
+    final j = _json(r);
+    return RemoteReturn(
+        amount: (j['amount'] as num).toInt(), approvedBy: (j['approved_by'] as String?) ?? '');
+  }
+
+  // ---------- pembayaran ----------
+
+  @override
+  Future<QrisCharge> createQris({required String orderUuid, required int amount}) =>
+      throw const SyncException('QRIS belum didukung server', permanent: true);
+
+  @override
+  Future<QrisState> status(String chargeId) =>
+      throw const SyncException('QRIS belum didukung server', permanent: true);
+}

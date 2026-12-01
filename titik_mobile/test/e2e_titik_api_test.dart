@@ -1,0 +1,189 @@
+// Uji ujung-ke-ujung melawan titik_api sungguhan.
+// Jalankan: flutter test test/e2e_titik_api_test.dart --dart-define=E2E_API=http://localhost:8080
+@Tags(['e2e'])
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:titik_mobile/core/pricing.dart';
+import 'package:titik_mobile/data/app_state.dart';
+import 'package:titik_mobile/data/backend.dart';
+import 'package:titik_mobile/data/local_store.dart';
+import 'package:titik_mobile/data/models.dart';
+import 'package:titik_mobile/data/sync_service.dart';
+import 'package:titik_mobile/data/titik_api_backend.dart';
+
+const _url = String.fromEnvironment('E2E_API');
+
+void main() {
+  test('login -> pull katalog -> shift -> jual -> push -> server menerima', () async {
+    HttpOverrides.global = null; // flutter_test memblokir HTTP secara bawaan
+    final tokens = MemoryTokenStore();
+    final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+    final state = AppState(store: MemoryStore(), tokens: tokens)..auth = api;
+    await state.init();
+    final sync = SyncService(
+        state: state, api: api, probe: ManualConnectivity(true), periodic: const Duration(days: 1));
+    state.sync = sync;
+
+    await state.login('sari@kopisudut.id', 'rahasia123');
+    expect(state.loggedIn, isTrue);
+    expect(state.session!.businessName, 'Kopi Sudut');
+    expect(state.session!.branchName, 'Sudut Dipatiukur');
+
+    await sync.syncNow(force: true);
+    expect(sync.lastError, isNull);
+    expect(state.products, isNotEmpty, reason: 'katalog turun dari server');
+    final p = state.products.first;
+    final stockBefore = state.stock[p.id] ?? 0;
+    // ignore: avoid_print
+    print('katalog=${state.products.length} produk=${p.name} harga=${p.price} stok=$stockBefore');
+
+    await state.openShift(100000);
+    state.add(p.id, 2);
+    final t = await state.checkout(PayMethod.cash, state.total + 5000);
+    await state.closeShift(100000 + t.total);
+
+    await sync.syncNow(force: true);
+    expect(sync.lastError, isNull);
+    expect(state.outbox, isEmpty, reason: 'semua operasi terkirim');
+    expect(state.txnByUuid(t.uuid)!.synced, isTrue);
+
+    // Server sungguh menyimpan transaksi dan mengurangi stok.
+    final tok = (await tokens.read())!.access;
+    final c = HttpClient();
+    Future<Map> get(String path) async {
+      final rq = await c.getUrl(Uri.parse('$_url$path'));
+      rq.headers.set('authorization', 'Bearer $tok');
+      final rs = await rq.close();
+      return jsonDecode(await utf8.decodeStream(rs)) as Map;
+    }
+
+    final tx = await get('/v1/transactions/${t.uuid}');
+    expect(tx['status'], 'paid');
+    expect((tx['lines'] as List).single['qty'], 2);
+    final lv = (await get('/v1/stock'))['levels'] as Map;
+    expect(lv[p.id], stockBefore - 2);
+    c.close();
+
+    // Kirim ulang aman (idempoten): tidak ada duplikasi.
+    final res = await api.push(OutboxItem(
+        seq: 99, id: t.uuid, type: 'order', payload: t.toApiJson(), createdAt: 0));
+    expect(res.duplicate, isTrue);
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('retur online: PIN salah ditolak, PIN benar disetujui server, stok kembali', () async {
+    HttpOverrides.global = null;
+    final tokens = MemoryTokenStore();
+    final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+    final state = AppState(store: MemoryStore(), tokens: tokens)
+      ..auth = api
+      ..returns = api;
+    await state.init();
+    final sync = SyncService(
+        state: state, api: api, probe: ManualConnectivity(true), periodic: const Duration(days: 1));
+    state.sync = sync;
+    await state.login('sari@kopisudut.id', 'rahasia123');
+    await sync.syncNow(force: true);
+
+    final p = state.products.first;
+    await state.openShift(100000);
+    state.add(p.id, 2);
+    final t = await state.checkout(PayMethod.cash, state.total);
+
+    ReturnRequest req(bool v, {int qty = 1}) => ReturnRequest(
+        txnId: t.id, fullVoid: v, items: {p.id: qty}, reason: 'Salah pesan', amount: p.price);
+
+    // Belum tersinkron: ditolak sebelum menyentuh server.
+    await expectLater(state.applyReturnOnline(req(false), '1234'),
+        throwsA(isA<BusinessRuleException>()));
+
+    await sync.syncNow(force: true);
+    final before = state.stock[p.id]!;
+
+    await expectLater(
+        state.applyReturnOnline(req(false), '0000'), throwsA(isA<BadPinException>()));
+    expect(state.txnByUuid(t.uuid)!.refunded, 0, reason: 'PIN salah tidak mengubah apa pun');
+
+    // Retur 1 dari 2 unit = setengah total (termasuk pajak bila ada), dihitung server.
+    final preview = state.refundValue(state.txnByUuid(t.uuid)!, {p.id: 1});
+    final r = await state.applyReturnOnline(req(false), '1234');
+    expect(r.amount, preview, reason: 'nilai dari server = pratinjau aplikasi');
+    expect(r.amount, t.total ~/ 2);
+    expect(state.txnByUuid(t.uuid)!.refunded, r.amount);
+    expect(state.stock[p.id], before + 1);
+    expect(state.outbox.where((o) => o.type == 'refund'), isEmpty, reason: 'tidak lewat outbox');
+
+    final tok = (await tokens.read())!.access;
+    final c = HttpClient();
+    final rq = await c.getUrl(Uri.parse('$_url/v1/transactions/${t.uuid}'));
+    rq.headers.set('authorization', 'Bearer $tok');
+    final tx = jsonDecode(await utf8.decodeStream(await rq.close())) as Map;
+    c.close();
+    expect(tx['refunded'], r.amount);
+    expect(tx['status'], 'returned');
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('access token kedaluwarsa: diperbarui otomatis lewat refresh token; logout mencabutnya', () async {
+    HttpOverrides.global = null;
+    final tokens = MemoryTokenStore();
+    final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+    final (_, t) = await api.login('sari@kopisudut.id', 'rahasia123');
+    expect(t.refresh, isNotEmpty);
+    await tokens.write(AuthTokens('token-basi', t.refresh));
+
+    final page = await api.changes(SyncKind.product, null); // 401 -> refresh -> ulang
+    expect(page.items, isNotEmpty);
+    final n = (await tokens.read())!;
+    expect(n.access, isNot('token-basi'));
+    expect(n.refresh, isNot(t.refresh), reason: 'refresh token dirotasi');
+
+    await api.logout(n.refresh);
+    await tokens.write(AuthTokens('token-basi', n.refresh));
+    await expectLater(api.changes(SyncKind.product, null),
+        throwsA(isA<SyncException>().having((e) => e.authExpired, 'authExpired', true)));
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('retur dengan diskon item + diskon transaksi + pajak: pratinjau aplikasi = nilai server',
+      () async {
+    HttpOverrides.global = null;
+    final tokens = MemoryTokenStore();
+    final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+    final state = AppState(store: MemoryStore(), tokens: tokens)
+      ..auth = api
+      ..returns = api;
+    await state.init();
+    final sync = SyncService(
+        state: state, api: api, probe: ManualConnectivity(true), periodic: const Duration(days: 1));
+    state.sync = sync;
+    await state.login('sari@kopisudut.id', 'rahasia123');
+    await sync.syncNow(force: true);
+
+    final ps = state.products;
+    final a = ps[0], b = ps[1];
+    await state.openShift(100000);
+    state.add(a.id, 2);
+    state.add(b.id, 1);
+    state.setLineDiscount(a.id, const Discount.percent(10));
+    state.setTxnDiscount(const Discount.amount(1000));
+    final t = await state.checkout(PayMethod.cash, state.total + 10000);
+    await sync.syncNow(force: true);
+    expect(state.txnByUuid(t.uuid)!.synced, isTrue, reason: 'server menerima diskon item dan pajak');
+    // ignore: avoid_print
+    print('pajak=${state.taxBps}bps total=${t.total} diskon=${t.discount} tax=${t.tax}');
+
+    var refunded = 0;
+    for (final pid in [a.id, b.id, a.id]) {
+      final req = ReturnRequest(
+          txnId: t.id, fullVoid: false, items: {pid: 1}, reason: 'uji', amount: 0);
+      final preview = state.refundValue(state.txnByUuid(t.uuid)!, {pid: 1});
+      final r = await state.applyReturnOnline(req, '1234');
+      expect(r.amount, preview, reason: 'angka di layar pengajuan sama dengan yang dikembalikan');
+      refunded += r.amount;
+    }
+    expect(refunded, t.total, reason: 'retur kumulatif tepat sama dengan total');
+    expect(state.txnByUuid(t.uuid)!.refunded, t.total);
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+}

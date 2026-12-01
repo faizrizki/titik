@@ -1,0 +1,258 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:titik_mobile/data/backend.dart';
+import 'package:titik_mobile/data/models.dart';
+import 'package:titik_mobile/data/titik_api_backend.dart';
+
+void main() {
+  final uuidRe = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+
+  TitikApiBackend api(MockClient c) => TitikApiBackend(
+      baseUrl: 'http://10.0.2.2:8080',
+      tokens: MemoryTokenStore()..write(const AuthTokens('tok', '')),
+      client: c);
+
+  OutboxItem shift(Map<String, dynamic> p) =>
+      OutboxItem(seq: 1, id: 's1', type: 'shift', payload: p, createdAt: 0);
+
+  Map<String, dynamic> user() =>
+      {'id': 'u', 'name': 'Sari', 'role': 'owner', 'tenant_id': 't', 'branch_id': 'b'};
+
+  test('login memetakan token, user, dan profil usaha', () async {
+    final a = api(MockClient((r) async {
+      if (r.url.path == '/v1/auth/login') {
+        expect(r.url.toString(), 'http://10.0.2.2:8080/v1/auth/login');
+        return http.Response(jsonEncode({'access_token': 'jwt', 'user': user()}), 200);
+      }
+      expect(r.url.path, '/v1/profile');
+      expect(r.headers['authorization'], 'Bearer jwt');
+      return http.Response(
+          jsonEncode({'business_name': 'Kopi Sudut', 'branch_name': 'Dipatiukur', 'tax_bps': 1100}),
+          200);
+    }));
+    final (s, t) = await a.login(' a@b.c ', 'x');
+    expect(t.access, 'jwt');
+    expect((s.userId, s.tenantId, s.branchId, s.role), ('u', 't', 'b', 'owner'));
+    expect((s.businessName, s.branchName, s.taxBps), ('Kopi Sudut', 'Dipatiukur', 1100));
+  });
+
+  test('login tetap berhasil dengan nilai bawaan bila /v1/profile gagal', () async {
+    final a = api(MockClient((r) async => r.url.path == '/v1/auth/login'
+        ? http.Response(jsonEncode({'access_token': 'jwt', 'user': user()}), 200)
+        : http.Response('{"error":{"code":"internal","message":"x"}}', 500)));
+    final (s, _) = await a.login('a@b.c', 'x');
+    expect((s.businessName, s.branchName, s.taxBps), ('titik', 'Cabang', 0));
+  });
+
+  test('shift dibuka dan ditutup menjadi dua op dengan op_id UUID berbeda dan stabil', () {
+    final open = TitikApiBackend.toOp(shift({'uuid': 'S', 'openingCash': 50000, 'openedAt': 1000}))!;
+    final close = TitikApiBackend.toOp(
+        shift({'uuid': 'S', 'closingCash': 70000, 'closedAt': 2000, 'openedAt': 1000}))!;
+    expect(open['type'], 'shift.open');
+    expect(close['type'], 'shift.close');
+    expect(open['op_id'], matches(uuidRe));
+    expect(open['op_id'], isNot(close['op_id']));
+    expect(open['op_id'],
+        TitikApiBackend.toOp(shift({'uuid': 'S', 'openedAt': 1, 'openingCash': 0}))!['op_id']);
+    expect(open['payload'],
+        {'id': 'S', 'opening_cash': 50000, 'opened_at': '1970-01-01T00:00:01.000Z'});
+  });
+
+  test('order dipetakan ke transaction.create', () async {
+    late Map body;
+    final a = api(MockClient((r) async {
+      expect(r.headers['authorization'], 'Bearer tok');
+      body = jsonDecode(r.body) as Map;
+      return http.Response('{"results":[{"op_id":"o","status":"applied","retryable":false}]}', 200);
+    }));
+    await a.push(OutboxItem(seq: 1, id: 'o', type: 'order', createdAt: 0, payload: {
+      'uuid': 'o',
+      'number': 'TRX-1',
+      'createdAt': '2026-01-01T00:00:00Z',
+      'method': 'cash',
+      'shiftId': 's',
+      'discountTotal': 2300,
+      'tax': 1700,
+      'paid': 20000,
+      'items': [
+        // diskon item 10% dari 1 x 18.000 = 1.800
+        {
+          'productId': 'p',
+          'name': 'Kopi',
+          'unitPrice': 18000,
+          'qty': 1,
+          'discount': {'type': 'percent', 'value': 10}
+        }
+      ],
+    }));
+    final op = (body['ops'] as List).single as Map;
+    expect(op['type'], 'transaction.create');
+    expect(op['payload'], {
+      'id': 'o',
+      'shift_id': 's',
+      'number': 'TRX-1',
+      'method': 'cash',
+      'discount': 2300,
+      'tax': 1700,
+      'paid': 20000,
+      'created_at': '2026-01-01T00:00:00Z',
+      'lines': [
+        {'product_id': 'p', 'qty': 1, 'unit_price': 18000, 'line_discount': 1800}
+      ],
+    });
+  });
+
+  group('hasil push', () {
+    Future<PushResult> run(String result) =>
+        api(MockClient((_) async => http.Response('{"results":[$result]}', 200)))
+            .push(shift({'uuid': 'S', 'openingCash': 0, 'openedAt': 0}));
+
+    test('duplicate dianggap sukses', () async {
+      expect((await run('{"op_id":"x","status":"duplicate","retryable":false}')).duplicate, isTrue);
+    });
+    test('rejected tidak retryable = permanen', () async {
+      await expectLater(
+          run('{"op_id":"x","status":"rejected","code":"invalid","message":"salah","retryable":false}'),
+          throwsA(isA<SyncException>()
+              .having((e) => e.permanent, 'permanent', true)
+              .having((e) => e.message, 'm', 'salah')));
+    });
+    test('shift_missing retryable = sementara', () async {
+      await expectLater(
+          run('{"op_id":"x","status":"rejected","code":"shift_missing","retryable":true}'),
+          throwsA(isA<SyncException>().having((e) => e.permanent, 'permanent', false)));
+    });
+  });
+
+  test('retur belum didukung: permanen', () async {
+    await expectLater(
+        api(MockClient((_) async => http.Response('', 500))).push(
+            OutboxItem(seq: 1, id: 'r', type: 'refund', payload: const {}, createdAt: 0)),
+        throwsA(isA<SyncException>().having((e) => e.permanent, 'permanent', true)));
+  });
+
+  test('401 tanpa refresh token = authExpired (data tetap aman di outbox)', () async {
+    final a = api(MockClient((_) async =>
+        http.Response('{"error":{"code":"unauthorized","message":"token kedaluwarsa"}}', 401)));
+    await expectLater(a.changes('stock', null),
+        throwsA(isA<SyncException>().having((e) => e.authExpired, 'authExpired', true)));
+  });
+
+  test('galat server dibaca dari error.message', () async {
+    final a = api(MockClient((_) async =>
+        http.Response('{"error":{"code":"invalid","message":"harga negatif"}}', 422)));
+    await expectLater(
+        a.changes('stock', null),
+        throwsA(isA<SyncException>()
+            .having((e) => e.permanent, 'permanent', true)
+            .having((e) => e.message, 'm', 'harga negatif')));
+  });
+
+  test('produk: nonaktif jadi tombstone, kursor = rev', () async {
+    final a = api(MockClient((r) async {
+      expect(r.url.queryParameters['since_rev'], '3');
+      return http.Response(
+          jsonEncode({
+            'rev': 9,
+            'items': [
+              {'id': 'p1', 'sku': 'K', 'name': 'Kopi', 'category': 'Minuman', 'price': 18000, 'active': true, 'rev': 8},
+              {'id': 'p2', 'sku': 'T', 'name': 'Teh', 'category': 'Minuman', 'price': 9000, 'active': false, 'rev': 9},
+            ]
+          }),
+          200);
+    }));
+    final p = await a.changes(SyncKind.product, '3');
+    expect(p.items.single['id'], 'p1');
+    expect(p.deletedIds, ['p2']);
+    expect(p.nextCursor, '9');
+    expect(p.hasMore, isFalse);
+  });
+
+  test('stok: levels menjadi balance per produk; kategori/harga kosong', () async {
+    final a = api(MockClient((_) async => http.Response('{"levels":{"p1":12,"p2":0}}', 200)));
+    final s = await a.changes(SyncKind.stock, null);
+    expect(s.items, [
+      {'productId': 'p1', 'balance': 12},
+      {'productId': 'p2', 'balance': 0},
+    ]);
+    expect((await a.changes(SyncKind.category, null)).items, isEmpty);
+    expect((await a.changes(SyncKind.price, null)).items, isEmpty);
+  });
+
+  group('refresh token', () {
+    test('401: ditukar lalu permintaan diulang dengan token baru', () async {
+      final store = MemoryTokenStore()..write(const AuthTokens('lama', 'r1'));
+      final calls = <String>[];
+      final a = TitikApiBackend(
+          baseUrl: 'http://x',
+          tokens: store,
+          client: MockClient((r) async {
+            calls.add('${r.url.path} ${r.headers['authorization'] ?? ''}');
+            if (r.url.path == '/v1/auth/refresh') {
+              expect(jsonDecode(r.body), {'refresh_token': 'r1'});
+              return http.Response('{"access_token":"baru","refresh_token":"r2"}', 200);
+            }
+            if (r.headers['authorization'] == 'Bearer lama') return http.Response('{}', 401);
+            return http.Response('{"levels":{}}', 200);
+          }));
+      await a.changes(SyncKind.stock, null);
+      final t = (await store.read())!;
+      expect((t.access, t.refresh), ('baru', 'r2'));
+      expect(calls.last, '/v1/stock Bearer baru');
+    });
+
+    test('permintaan serentak berbagi satu panggilan refresh (token sekali pakai)', () async {
+      final store = MemoryTokenStore()..write(const AuthTokens('lama', 'r1'));
+      var refreshes = 0;
+      final a = TitikApiBackend(
+          baseUrl: 'http://x',
+          tokens: store,
+          client: MockClient((r) async {
+            if (r.url.path == '/v1/auth/refresh') {
+              refreshes++;
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+              return http.Response('{"access_token":"baru","refresh_token":"r2"}', 200);
+            }
+            if (r.headers['authorization'] == 'Bearer lama') return http.Response('{}', 401);
+            return http.Response('{"levels":{}}', 200);
+          }));
+      await Future.wait([a.changes(SyncKind.stock, null), a.changes(SyncKind.stock, null)]);
+      expect(refreshes, 1);
+    });
+
+    test('refresh ditolak = authExpired; jaringan putus saat refresh = sementara', () async {
+      TitikApiBackend mk(MockClient c) => TitikApiBackend(
+          baseUrl: 'http://x',
+          tokens: MemoryTokenStore()..write(const AuthTokens('lama', 'r1')),
+          client: c);
+      final rejected = mk(MockClient((r) async => r.url.path == '/v1/auth/refresh'
+          ? http.Response('{"error":{"code":"invalid_refresh","message":"sesi berakhir"}}', 401)
+          : http.Response('{}', 401)));
+      await expectLater(rejected.changes(SyncKind.stock, null),
+          throwsA(isA<SyncException>().having((e) => e.authExpired, 'authExpired', true)));
+
+      final offline = mk(MockClient((r) async => r.url.path == '/v1/auth/refresh'
+          ? throw http.ClientException('putus')
+          : http.Response('{}', 401)));
+      await expectLater(
+          offline.changes(SyncKind.stock, null),
+          throwsA(isA<SyncException>()
+              .having((e) => e.authExpired, 'authExpired', false)
+              .having((e) => e.permanent, 'permanent', false)));
+    });
+
+    test('logout mencabut refresh token di server', () async {
+      String? sent;
+      final a = api(MockClient((r) async {
+        expect(r.url.path, '/v1/auth/logout');
+        sent = (jsonDecode(r.body) as Map)['refresh_token'] as String;
+        return http.Response('', 204);
+      }));
+      await a.logout('r9');
+      expect(sent, 'r9');
+    });
+  });
+}

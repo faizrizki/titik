@@ -127,3 +127,24 @@ class MemoryTokenStore implements TokenStore {
   @override
   Future<void> clear() async => _t = null;
 }
+
+class RemoteReturn {
+  const RemoteReturn({required this.amount, required this.approvedBy});
+
+  /// Nilai retur yang dihitung server (rupiah).
+  final int amount;
+  final String approvedBy;
+}
+
+/// Void/retur yang disetujui server dengan PIN manajer (butuh internet).
+abstract class ReturnApi {
+  /// 403 = PIN salah, 429 = terlalu banyak percobaan, 404 = transaksi belum di server.
+  Future<RemoteReturn> submitReturn({
+    required String refundId,
+    required String orderUuid,
+    required bool fullVoid,
+    required Map<String, int> items,
+    required String reason,
+    required String pin,
+  });
+}

@@ -1,3 +1,5 @@
+import 'package:uuid/uuid.dart';
+
 import '../core/pricing.dart';
 
 enum PayMethod { cash, qris }
@@ -285,11 +287,16 @@ class Txn {
 /// Pengajuan void/retur yang menunggu PIN manajer.
 class ReturnRequest {
   ReturnRequest(
-      {required this.txnId,
+      {String? id,
+      required this.txnId,
       required this.fullVoid,
       required this.items,
       required this.reason,
-      required this.amount});
+      required this.amount})
+      : id = id ?? const Uuid().v4();
+
+  /// UUID refund; tetap sama bila pengajuan diulang (idempoten di server).
+  final String id;
   final String txnId; // nomor tampil transaksi
   final bool fullVoid;
   final Map<String, int> items; // productId -> qty dikembalikan

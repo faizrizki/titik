@@ -507,22 +507,38 @@ class _ManagerPinScreenState extends State<ManagerPinScreen> {
   Future<void> _verify() async {
     if (_pin.length < 4 || _busy) return;
     final s = AppState.I;
-    // PIN diverifikasi lokal (hash + salt) sehingga void/retur bisa offline.
-    final approver = s.verifyManagerPin(_pin);
-    if (approver == null) {
-      setState(() {
-        _wrong = true;
-        _pin = '';
-      });
-      return;
-    }
     setState(() => _busy = true);
     try {
-      await s.applyReturn(widget.request, approver);
+      var who = '';
+      if (s.returns != null) {
+        // Online: server memverifikasi PIN dan menghitung nilai retur.
+        await s.applyReturnOnline(widget.request, _pin);
+      } else {
+        // Demo/offline: PIN diverifikasi lokal (hash + salt).
+        final approver = s.verifyManagerPin(_pin);
+        if (approver == null) {
+          setState(() {
+            _wrong = true;
+            _pin = '';
+            _busy = false;
+          });
+          return;
+        }
+        who = approver.name;
+        await s.applyReturn(widget.request, approver);
+      }
       if (!mounted) return;
       Navigator.popUntil(context, (r) => r.settings.name == Routes.history);
       toast(context,
-          'Disetujui ${approver.name}. ${widget.request.fullVoid ? 'Transaksi di-void' : 'Retur diproses'}.');
+          '${who.isEmpty ? 'Disetujui' : 'Disetujui $who'}. ${widget.request.fullVoid ? 'Transaksi di-void' : 'Retur diproses'}.');
+    } on BadPinException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _wrong = true;
+        _pin = '';
+        _busy = false;
+      });
+      toast(context, e.message);
     } on BusinessRuleException catch (e) {
       if (!mounted) return;
       setState(() {

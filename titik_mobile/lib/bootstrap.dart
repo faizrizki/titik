@@ -4,11 +4,12 @@ import 'core/printer_service.dart';
 import 'data/app_state.dart';
 import 'data/backend.dart';
 import 'data/demo_backend.dart';
-import 'data/http_backend.dart';
 import 'data/local_store.dart';
+import 'data/titik_api_backend.dart';
 import 'data/sync_service.dart';
 
-/// Alamat backend, mis. `--dart-define=API_BASE_URL=https://api.contoh.id`.
+/// Alamat titik_api, mis. `--dart-define=API_BASE_URL=http://10.0.2.2:8080`
+/// (10.0.2.2 = localhost PC dari emulator Android).
 /// Kosong = server simulasi di dalam aplikasi (mode demo).
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
@@ -30,11 +31,12 @@ Future<void> bootstrap() async {
       ..auth = demo
       ..gateway = demo;
   } else {
-    final http = HttpBackend(baseUrl: apiBaseUrl, tokens: tokens);
+    final http = TitikApiBackend(baseUrl: apiBaseUrl, tokens: tokens);
     api = http;
     state
       ..auth = http
-      ..gateway = http;
+      ..gateway = http
+      ..returns = http;
   }
 
   await state.init();
