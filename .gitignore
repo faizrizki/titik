@@ -1,0 +1,26 @@
+# Rahasia: jangan pernah di-commit
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+google-services.json
+*.pem
+
+# Go
+*.exe
+*.test
+*.out
+/titik_api/bin/
+
+# Node (web admin nanti)
+node_modules/
+
+# Editor dan OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

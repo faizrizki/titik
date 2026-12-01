@@ -1,0 +1,75 @@
+// Package store mendefinisikan akses data. Implementasi: store/pg (produksi) dan store/mem (dev & test).
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/titik-pos/titik-api/internal/domain"
+)
+
+var (
+	ErrNotFound     = errors.New("tidak ditemukan")
+	ErrConflict     = errors.New("konflik data")
+	ErrShiftMissing = errors.New("shift belum dikenal server")
+	// ErrRefreshReused: refresh token yang sudah dicabut dipakai lagi (indikasi pencurian).
+	ErrRefreshReused = errors.New("refresh token dipakai ulang")
+)
+
+// Scope identitas pemanggil. Setiap query WAJIB dibatasi TenantID.
+type Scope struct {
+	TenantID string
+	BranchID string
+	UserID   string
+}
+
+type Store interface {
+	Ping(ctx context.Context) error
+
+	UserByEmail(ctx context.Context, email string) (domain.User, error)
+	UserByID(ctx context.Context, id string) (domain.User, error)
+
+	// Refresh token (hanya hash). UseRefresh mencabut token (rotasi) dan mengembalikan
+	// pemiliknya; ErrNotFound bila tak dikenal/kedaluwarsa, ErrRefreshReused (beserta
+	// userID) bila sudah dicabut sebelumnya.
+	SaveRefresh(ctx context.Context, userID, tokenHash string, expires time.Time) error
+	UseRefresh(ctx context.Context, tokenHash string, now time.Time) (userID string, err error)
+	RevokeRefresh(ctx context.Context, tokenHash string) error
+	RevokeUserRefresh(ctx context.Context, userID string) error
+
+	// Managers mengembalikan user yang boleh menyetujui (owner/manager) di tenant.
+	Managers(ctx context.Context, tenantID string) ([]domain.User, error)
+
+	// Profile: nama usaha, pajak, dan cabang. ErrNotFound bila tidak ada.
+	Profile(ctx context.Context, tenantID, branchID string) (domain.Profile, error)
+
+	// Produk (cursor = rev). Mengembalikan rev tertinggi yang terlihat.
+	ListProducts(ctx context.Context, tenantID string, sinceRev int64) ([]domain.Product, int64, error)
+	CreateProduct(ctx context.Context, sc Scope, p domain.Product, initialStock int) (domain.Product, error)
+	UpdateProduct(ctx context.Context, tenantID, id string, patch ProductPatch) (domain.Product, error)
+	// StockLevels = SUM(stock_movements) per produk untuk cabang.
+	StockLevels(ctx context.Context, tenantID, branchID string) (map[string]int, error)
+
+	// Operasi sinkron. Idempoten per opID: pemanggilan ulang mengembalikan dup=true tanpa efek.
+	ApplySale(ctx context.Context, sc Scope, opID string, s domain.Sale) (dup bool, err error)
+	ApplyShiftOpen(ctx context.Context, sc Scope, opID string, s domain.ShiftOpen) (dup bool, err error)
+	ApplyShiftClose(ctx context.Context, sc Scope, opID string, s domain.ShiftClose) (dup bool, err error)
+
+	ListTransactions(ctx context.Context, sc Scope, limit int) ([]domain.Transaction, error)
+	GetTransaction(ctx context.Context, tenantID, id string) (domain.Transaction, error)
+	// CreateReturn memproses retur secara atomik. build dipanggil di DALAM kunci
+	// transaksi dengan data terbaru (agar dua retur serentak tidak menghitung dari
+	// data basi). Retur dengan retID yang sudah pernah diproses mengembalikan hasil
+	// sebelumnya tanpa efek baru; retID milik transaksi lain = ErrConflict.
+	CreateReturn(ctx context.Context, sc Scope, txnID, retID string,
+		build func(domain.Transaction) (domain.Return, error)) (domain.Return, error)
+}
+
+// ProductPatch: nil berarti tidak diubah.
+type ProductPatch struct {
+	Name     *string
+	Category *string
+	Price    *int64
+	Active   *bool
+}

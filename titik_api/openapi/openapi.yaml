@@ -1,0 +1,441 @@
+openapi: 3.0.3
+info:
+  title: titik API
+  version: 1.0.0
+  description: |
+    API POS UMKM offline-first. Sumber kebenaran kontrak untuk klien Flutter
+    (openapi-generator, Dart) dan web admin Next.js (openapi-typescript).
+
+    Konvensi:
+    - Uang = integer rupiah (int64). Tidak ada desimal.
+    - ID transaksi/shift/operasi dibuat klien (UUID v4) sehingga pengiriman ulang aman (idempoten).
+    - Semua endpoint /v1/* (kecuali login) butuh `Authorization: Bearer <token>`.
+    - Data selalu dibatasi tenant dari token; tenant lain tidak pernah terlihat.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+tags:
+  - name: auth
+  - name: catalog
+  - name: sync
+  - name: transactions
+paths:
+  /healthz:
+    get:
+      summary: Cek kesehatan (termasuk database)
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { status: { type: string, example: ok } } } } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Masuk dengan email dan kata sandi
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Berhasil
+          content: { application/json: { schema: { $ref: "#/components/schemas/LoginResponse" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Tukar refresh token dengan pasangan token baru (rotasi)
+      description: |
+        Setiap refresh token hanya berlaku sekali. Memakai ulang token yang sudah
+        dicabut dianggap pencurian: semua sesi pengguna itu dicabut (401 `refresh_reused`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              additionalProperties: false
+              properties: { refresh_token: { type: string } }
+      responses:
+        "200":
+          description: Berhasil
+          content: { application/json: { schema: { $ref: "#/components/schemas/LoginResponse" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Cabut refresh token (selalu 204)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              additionalProperties: false
+              properties: { refresh_token: { type: string } }
+      responses:
+        "204": { description: Selesai }
+  /v1/me:
+    get:
+      tags: [auth]
+      summary: Identitas dari token
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  tenant_id: { type: string, format: uuid }
+                  branch_id: { type: string, format: uuid }
+                  role: { $ref: "#/components/schemas/Role" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/profile:
+    get:
+      tags: [auth]
+      summary: Nama usaha, pajak, dan cabang pengguna
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/products:
+    get:
+      tags: [catalog]
+      summary: Daftar produk (delta berdasarkan rev)
+      parameters:
+        - { name: since_rev, in: query, schema: { type: integer, format: int64, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, rev]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  rev: { type: integer, format: int64 }
+    post:
+      tags: [catalog]
+      summary: Buat produk (owner/manajer)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateProduct" } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/products/{id}:
+    patch:
+      tags: [catalog]
+      summary: Ubah produk (owner/manajer)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PatchProduct" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/stock:
+    get:
+      tags: [catalog]
+      summary: Stok cabang pengguna (SUM stock_movements)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  branch_id: { type: string, format: uuid }
+                  levels: { type: object, additionalProperties: { type: integer }, description: "product_id -> jumlah" }
+  /v1/sync/push:
+    post:
+      tags: [sync]
+      summary: Kirim antrean operasi dari perangkat (idempoten per op_id)
+      description: |
+        Operasi diproses berurutan. Satu operasi gagal tidak menghentikan yang lain.
+        `duplicate` berarti op_id sudah pernah diproses: klien menganggapnya sukses.
+        `rejected` + `retryable=false` berarti data salah permanen (jangan kirim ulang).
+        `retryable=true` (mis. `shift_missing`) berarti coba lagi setelah operasi prasyarat terkirim.
+        Urutan yang benar: shift.open, transaction.create..., shift.close.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PushRequest" } } }
+      responses:
+        "200":
+          description: Hasil per operasi (urutan sama dengan permintaan)
+          content: { application/json: { schema: { $ref: "#/components/schemas/PushResponse" } } }
+        "413": { $ref: "#/components/responses/Error" }
+  /v1/sync/pull:
+    get:
+      tags: [sync]
+      summary: Ambil perubahan katalog dan stok cabang
+      parameters:
+        - { name: since_rev, in: query, schema: { type: integer, format: int64, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products, stock, rev, server_time]
+                properties:
+                  products: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  stock: { type: object, additionalProperties: { type: integer } }
+                  rev: { type: integer, format: int64 }
+                  server_time: { type: string, format: date-time }
+  /v1/transactions:
+    get:
+      tags: [transactions]
+      summary: Riwayat transaksi cabang pengguna
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Transaction" } }
+  /v1/transactions/{id}:
+    get:
+      tags: [transactions]
+      summary: Detail transaksi
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Transaction" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/transactions/{id}/returns:
+    post:
+      tags: [transactions]
+      summary: Void atau retur dengan PIN manajer
+      description: |
+        Nilai retur dihitung server dari transaksi asli, proporsional terhadap nilai
+        bersih barang (setelah diskon item) dan total transaksi (termasuk diskon
+        transaksi dan pajak); retur terakhir menghabiskan sisa persis. Rumus sama dengan
+        aplikasi. Mengirim ulang `id` yang sama mengembalikan hasil sebelumnya. Transaksi asli tidak dihapus;
+        stok dikembalikan lewat stock_movements dan tercatat di audit_log.
+        Membutuhkan koneksi (persetujuan manajer diverifikasi di server).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } }
+      responses:
+        "201":
+          description: Disetujui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  amount: { type: integer, format: int64 }
+                  approved_by: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Kesalahan
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: invalid }
+            message: { type: string }
+    Role: { type: string, enum: [owner, manager, cashier] }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        tenant_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+    LoginResponse:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string, description: "opak, berlaku 30 hari, sekali pakai (dirotasi)" }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, description: detik }
+        user: { $ref: "#/components/schemas/User" }
+    Profile:
+      type: object
+      required: [tenant_id, business_name, tax_bps, branch_id, branch_name, branch_address]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        business_name: { type: string }
+        tax_bps: { type: integer, description: "basis poin; 1100 = 11%" }
+        branch_id: { type: string, format: uuid }
+        branch_name: { type: string }
+        branch_address: { type: string }
+    Product:
+      type: object
+      required: [id, sku, name, category, price, active, rev]
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        category: { type: string }
+        price: { type: integer, format: int64, description: rupiah }
+        active: { type: boolean }
+        rev: { type: integer, format: int64 }
+    CreateProduct:
+      type: object
+      required: [sku, name, price]
+      additionalProperties: false
+      properties:
+        sku: { type: string }
+        name: { type: string }
+        category: { type: string }
+        price: { type: integer, format: int64, minimum: 0 }
+        initial_stock: { type: integer, minimum: 0 }
+    PatchProduct:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        category: { type: string }
+        price: { type: integer, format: int64, minimum: 0 }
+        active: { type: boolean }
+    SaleLine:
+      type: object
+      required: [product_id, qty, unit_price]
+      additionalProperties: false
+      properties:
+        product_id: { type: string, format: uuid }
+        qty: { type: integer, minimum: 1 }
+        unit_price: { type: integer, format: int64, minimum: 0, description: "harga saat transaksi (snapshot)" }
+        line_discount: { type: integer, format: int64, minimum: 0, default: 0, description: "diskon item (rupiah, seluruh qty baris); sudah termasuk di Sale.discount" }
+    Sale:
+      type: object
+      required: [id, shift_id, number, method, discount, paid, created_at, lines]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: "dibuat klien; kunci idempotensi" }
+        shift_id: { type: string, format: uuid }
+        number: { type: string, example: TRX-0187 }
+        method: { type: string, enum: [cash, qris] }
+        discount: { type: integer, format: int64, minimum: 0, description: "total semua diskon (item + transaksi)" }
+        tax: { type: integer, format: int64, minimum: 0, default: 0, description: "pajak (rupiah), dihitung klien" }
+        paid: { type: integer, format: int64, minimum: 0, description: "uang diterima (tunai); QRIS boleh 0" }
+        created_at: { type: string, format: date-time, description: waktu di perangkat }
+        lines: { type: array, minItems: 1, items: { $ref: "#/components/schemas/SaleLine" } }
+    ShiftOpen:
+      type: object
+      required: [id, opening_cash, opened_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        opening_cash: { type: integer, format: int64, minimum: 0 }
+        opened_at: { type: string, format: date-time }
+    ShiftClose:
+      type: object
+      required: [id, closing_cash, closed_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        closing_cash: { type: integer, format: int64, minimum: 0 }
+        closed_at: { type: string, format: date-time }
+    Transaction:
+      allOf:
+        - { $ref: "#/components/schemas/Sale" }
+        - type: object
+          properties:
+            branch_id: { type: string, format: uuid }
+            user_id: { type: string, format: uuid }
+            status: { type: string, enum: [paid, voided, returned] }
+            refunded: { type: integer, format: int64 }
+            received_at: { type: string, format: date-time }
+            returned_qty: { type: object, additionalProperties: { type: integer }, description: "qty yang sudah diretur per produk (hanya pada detail)" }
+    SyncOp:
+      type: object
+      required: [op_id, type, payload]
+      properties:
+        op_id: { type: string, format: uuid }
+        type: { type: string, enum: [shift.open, transaction.create, shift.close] }
+        payload:
+          oneOf:
+            - { $ref: "#/components/schemas/ShiftOpen" }
+            - { $ref: "#/components/schemas/Sale" }
+            - { $ref: "#/components/schemas/ShiftClose" }
+    PushRequest:
+      type: object
+      required: [ops]
+      additionalProperties: false
+      properties:
+        ops: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/SyncOp" } }
+    SyncResult:
+      type: object
+      required: [op_id, status, retryable]
+      properties:
+        op_id: { type: string }
+        status: { type: string, enum: [applied, duplicate, rejected, error] }
+        code: { type: string, example: shift_missing }
+        message: { type: string }
+        retryable: { type: boolean }
+    PushResponse:
+      type: object
+      required: [results]
+      properties:
+        results: { type: array, items: { $ref: "#/components/schemas/SyncResult" } }
+    ReturnRequest:
+      type: object
+      required: [kind, reason, manager_pin]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: "opsional; dikirim ulang dengan id sama aman" }
+        kind: { type: string, enum: [void, partial] }
+        items:
+          type: array
+          description: wajib untuk partial
+          items:
+            type: object
+            required: [product_id, qty]
+            properties:
+              product_id: { type: string, format: uuid }
+              qty: { type: integer, minimum: 1 }
+        reason: { type: string }
+        manager_pin: { type: string }
