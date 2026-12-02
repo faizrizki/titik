@@ -11,6 +11,6 @@ ulang sehingga data demo dan sesi login ikut kembali ke awal (rahasia JWT diacak
    - `CORS_ORIGIN` = `https://faizrizki.github.io,http://localhost:3000`
    - jangan isi `DATABASE_URL` dan `JWT_SECRET`.
 5. Tab **Networking**: **Generate Domain**, mis. `titik-api.zeabur.app`.
-6. Cek `https://<domain>/healthz` (harus `ok`).
+6. Cek `https://<domain>/healthz` (harus `{"status":"ok"}`).
 7. Di GitHub repo: Settings -> Secrets and variables -> Actions -> Variables, buat
    `DEMO_API_BASE_URL` = `https://<domain>`, lalu jalankan ulang workflow `pages`.
