@@ -12,6 +12,8 @@ Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jar
 | [`titik_mobile/`](titik_mobile) | Aplikasi kasir: katalog, keranjang, pembayaran, shift, riwayat, void/retur, struk, printer | Flutter, SQLite, outbox sinkronisasi |
 | [`titik_api/`](titik_api) | Backend: autentikasi, sinkronisasi idempoten, retur, stok | Go (stdlib `net/http`), PostgreSQL / in-memory, OpenAPI |
 
+**Demo langsung:** https://faizrizki.github.io/titik/ (jalan di peramban, data demo, tanpa server).
+
 Web admin belum dibuat. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
 
 ## Yang menarik secara teknis
@@ -65,7 +67,7 @@ build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terh
 - [x] Aplikasi kasir offline-first, sinkronisasi, shift, void/retur
 - [x] API Go + PostgreSQL, refresh token, retur dengan formula sama dengan aplikasi
 - [x] CI untuk API dan aplikasi
-- [ ] Demo web publik
+- [x] Demo web publik: https://faizrizki.github.io/titik/ (offline, data demo)
 - [ ] Web admin (laporan, produk, pengguna)
 - [ ] QRIS (Midtrans/Xendit)
 - [ ] Validasi tarif pajak di server, nomor transaksi unik lintas perangkat
