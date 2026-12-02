@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
+import 'report_screens.dart';
 
 class _MenuRow extends StatelessWidget {
   const _MenuRow(this.icon, this.title, {this.value, this.onTap});
@@ -97,6 +98,16 @@ class ProfileScreen extends StatelessWidget {
                     onTap: () => Navigator.pushNamed(context, Routes.history)),
               ]),
             ),
+            if (canSeeReport(s.role)) ...[
+              gap16,
+              const Cap('Manajemen'),
+              TkCard(
+                padding: EdgeInsets.zero,
+                child: _MenuRow(Icons.insights_rounded, 'Ringkasan penjualan',
+                    value: s.role == 'owner' ? 'Hari ini dan 7 hari' : 'Hari ini',
+                    onTap: () => Navigator.pushNamed(context, Routes.report)),
+              ),
+            ],
             gap16,
             const Cap('Shift'),
             TkCard(

@@ -7,6 +7,7 @@ import 'features/catalog_screens.dart';
 import 'features/history_screens.dart';
 import 'features/payment_screens.dart';
 import 'features/profile_screens.dart';
+import 'features/report_screens.dart';
 
 /// Nama rute. Urutan sama dengan alur prototipe (M01-M18).
 class Routes {
@@ -28,6 +29,7 @@ class Routes {
   static const sync = '/sinkronisasi';
   static const closeShift = '/tutup-shift';
   static const shiftDone = '/shift-selesai';
+  static const report = '/ringkasan';
 }
 
 class TitikApp extends StatelessWidget {
@@ -61,6 +63,7 @@ class TitikApp extends StatelessWidget {
           Routes.sync => const SyncScreen(),
           Routes.closeShift => const CloseShiftScreen(),
           Routes.shiftDone => const ShiftDoneScreen(),
+          Routes.report => const ReportScreen(),
           _ => const SplashScreen(),
         };
         return MaterialPageRoute(builder: (_) => page, settings: settings);

@@ -4,6 +4,7 @@ import 'core/printer_service.dart';
 import 'data/app_state.dart';
 import 'data/backend.dart';
 import 'data/demo_backend.dart';
+import 'data/demo_seed.dart';
 import 'data/local_store.dart';
 import 'data/titik_api_backend.dart';
 import 'data/sync_service.dart';
@@ -16,9 +17,9 @@ const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 /// Merakit database lokal, backend, dan worker sinkronisasi.
 Future<void> bootstrap() async {
   final tokens = SecureTokenStore();
-  // Web (pratinjau): SQLite tidak tersedia di browser, data hanya di memori
-  // dan hilang saat halaman dimuat ulang. Perangkat Android memakai SQLite.
-  final LocalStore store = kIsWeb ? MemoryStore() : SqliteStore();
+  // Web: SQLite tidak tersedia di browser, data disimpan di memori dan disalin ke
+  // penyimpanan peramban (bertahan setelah reload). Perangkat Android memakai SQLite.
+  final LocalStore store = kIsWeb ? PersistentMemoryStore() : SqliteStore();
   final state = AppState(store: store, tokens: tokens);
   AppState.I = state;
 
@@ -27,6 +28,23 @@ Future<void> bootstrap() async {
     AppState.demoMode = true;
     final demo = DemoBackend();
     api = demo;
+    // Riwayat penjualan contoh (7 hari) pada login pertama, agar ringkasan tidak kosong.
+    AppState.demoSeeder = (s) async {
+      final sess = s.session;
+      if (sess == null) return;
+      final h = generateDemoHistory(
+        now: s.now(),
+        products: demo.catalog,
+        branchId: sess.branchId,
+        cashierId: 'u-sari',
+        cashierName: 'Sari Lestari',
+        approverId: 'u-dimas',
+        approverName: 'Dimas Prakoso',
+        taxBps: sess.taxBps,
+      );
+      demo.registerHistory(h);
+      await s.importDemoHistory(h);
+    };
     state
       ..auth = demo
       ..gateway = demo;
@@ -40,6 +58,10 @@ Future<void> bootstrap() async {
   }
 
   await state.init();
+  if (AppState.demoMode) {
+    final demo = api as DemoBackend;
+    demo.registerSynced(state.txns, state.shifts, state.refunds);
+  }
   final sync = SyncService(state: state, api: api, probe: PlatformConnectivity());
   state.sync = sync;
   sync.addListener(state.touch);

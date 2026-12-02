@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 import '../core/pricing.dart';
 import 'backend.dart';
+import 'demo_seed.dart';
 import 'models.dart';
 
 /// Server simulasi di dalam aplikasi (mode demo / tes). Meniru kontrak API:
@@ -81,6 +82,27 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway {
     prod('p5', 'NON-002', 'Es teh lemon', 'c2', 12000, 25);
     prod('p6', 'MKN-001', 'Croissant butter', 'c3', 20000, 12);
     prod('p7', 'MKN-002', 'Roti bakar cokelat', 'c3', 16000, 9);
+  }
+
+  /// Katalog awal server simulasi (dipakai untuk membuat riwayat contoh).
+  List<Product> get catalog => [for (final e in _prods.values) e.$2];
+
+  /// Mendaftarkan riwayat contoh ke server simulasi, supaya retur atas transaksi
+  /// contoh tidak ditolak ("pesanan asal tidak ditemukan").
+  void registerHistory(DemoHistory h) => registerSynced(h.txns, h.shifts, h.refunds);
+
+  /// Juga dipakai setelah halaman dimuat ulang: server simulasi mulai kosong,
+  /// sedangkan data lokal yang sudah tersinkron masih ada di peramban.
+  void registerSynced(Iterable<Txn> txns, Iterable<Shift> shiftList, Iterable<Refund> refundList) {
+    for (final t in txns) {
+      if (t.synced) orders[t.uuid] = t.toApiJson();
+    }
+    for (final s in shiftList) {
+      if (!s.isOpen) shifts[s.uuid] = s.toJson();
+    }
+    for (final r in refundList) {
+      refunds[r.uuid] = r.toJson();
+    }
   }
 
   // ---- ubah katalog di sisi server (dipakai tes) ----

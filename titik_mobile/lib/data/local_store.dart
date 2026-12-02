@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Nama tabel lokal.
@@ -87,6 +88,46 @@ class MemoryStore implements LocalStore {
 
   @override
   Future<void> close() async {}
+}
+
+/// Memori yang disalin ke penyimpanan peramban (localStorage lewat shared_preferences),
+/// agar data demo web tetap ada setelah halaman dimuat ulang. Dipakai hanya di web:
+/// perangkat Android memakai [SqliteStore].
+class PersistentMemoryStore extends MemoryStore {
+  PersistentMemoryStore({this.key = 'titik_demo_db_v1'});
+  final String key;
+  SharedPreferences? _prefs;
+
+  @override
+  Future<void> open() async {
+    final prefs = _prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(key);
+    if (raw == null) return;
+    try {
+      final data = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      for (final n in T.all) {
+        final rows = (data[n] as Map?)?.cast<String, dynamic>() ?? const {};
+        _t[n] = {for (final e in rows.entries) e.key: e.value as String};
+      }
+    } catch (_) {
+      // Data rusak (mis. versi lama): mulai bersih daripada gagal buka.
+      await prefs.remove(key);
+    }
+  }
+
+  Future<void> _save() async => _prefs?.setString(key, jsonEncode(_t));
+
+  @override
+  Future<void> apply(List<Op> ops) async {
+    await super.apply(ops);
+    await _save();
+  }
+
+  @override
+  Future<void> wipe() async {
+    await super.wipe();
+    await _save();
+  }
 }
 
 /// SQLite (sqflite). Tiap tabel: id TEXT PRIMARY KEY, data TEXT (JSON), dengan

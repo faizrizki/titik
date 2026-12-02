@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/pricing.dart';
 import 'backend.dart';
+import 'demo_seed.dart';
 import 'local_store.dart';
 import 'models.dart';
 import 'sync_service.dart';
@@ -96,6 +97,10 @@ class AppState extends ChangeNotifier {
   /// True bila memakai server simulasi (API_BASE_URL kosong).
   static bool demoMode = false;
 
+  /// Mode demo: mengisi riwayat contoh sekali, saat login pertama pada data kosong.
+  static Future<void> Function(AppState)? demoSeeder;
+  bool _demoSeeded = false;
+
   // ---------- init ----------
   Future<void> init() async {
     await store.open();
@@ -126,6 +131,8 @@ class AppState extends ChangeNotifier {
       } else if (id == 'session') {
         session = Session.fromJson((m['profile'] as Map).cast<String, dynamic>());
         _dataTenant ??= session!.tenantId; // data dari versi lama belum punya catatan tenant
+      } else if (id == 'demoSeed') {
+        _demoSeeded = true;
       } else if (id == 'seq') {
         _orderSeq = (m['order'] as num).toInt();
         _outboxSeq = (m['outbox'] as num).toInt();
@@ -180,7 +187,32 @@ class AppState extends ChangeNotifier {
     ]);
     _dataTenant = sess.tenantId;
     session = sess;
+    if (demoMode && demoSeeder != null && !_demoSeeded && txns.isEmpty && shifts.isEmpty) {
+      await demoSeeder!(this);
+    }
     notifyListeners();
+  }
+
+  /// Hanya mode demo: menyimpan riwayat contoh sebagai data yang sudah tersinkron
+  /// (tanpa outbox, tanpa mutasi stok; saldo stok tetap dari server simulasi).
+  Future<void> importDemoHistory(DemoHistory h) async {
+    final seq = h.txns.length > _orderSeq ? h.txns.length : _orderSeq;
+    await store.apply([
+      for (final t in h.txns) Op.put(T.orders, t.uuid, t.toJson()),
+      for (final s in h.shifts) Op.put(T.shifts, s.uuid, s.toJson()),
+      for (final r in h.refunds) Op.put(T.refunds, r.uuid, r.toJson()),
+      const Op.put(T.meta, 'demoSeed', {'id': 'demoSeed', 'value': true}),
+      Op.put(T.meta, 'seq', {'id': 'seq', 'order': seq, 'outbox': _outboxSeq}),
+    ]);
+    _orderSeq = seq;
+    _demoSeeded = true;
+    txns
+      ..addAll(h.txns)
+      ..sort((a, b) => b.time.compareTo(a.time));
+    shifts
+      ..addAll(h.shifts)
+      ..sort((a, b) => a.openedAt.compareTo(b.openedAt));
+    refunds.addAll(h.refunds);
   }
 
   Future<void> logout() async {
@@ -217,6 +249,7 @@ class AppState extends ChangeNotifier {
     _dataTenant = null;
     _orderSeq = 0;
     _outboxSeq = 0;
+    _demoSeeded = false;
     lastSyncAt = null;
   }
 
