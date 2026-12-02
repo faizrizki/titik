@@ -1,9 +1,20 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Keystore rilis dibaca dari android/key.properties (TIDAK di-commit; lihat docs/rilis.md).
+// Berkas ini dibuat oleh CI dari GitHub Secrets atau manual oleh pemilik keystore.
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+val hasReleaseKey = keystoreProps.containsKey("storeFile")
 
 android {
     namespace = "id.titik.titik_mobile"
@@ -30,11 +41,27 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                // Tanpa key.properties: tanda tangan debug supaya `flutter run --release`
+                // lokal tetap jalan. HASILNYA TIDAK BOLEH didistribusikan.
+                logger.warn("PERINGATAN: android/key.properties tidak ada; build rilis ditandatangani dengan kunci DEBUG.")
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 }
