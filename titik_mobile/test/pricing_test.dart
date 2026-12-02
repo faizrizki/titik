@@ -55,7 +55,7 @@ void main() {
   });
 
   group('refundAmount', () {
-    final lines = const [PriceLine(18000, 2), PriceLine(15000, 1)];
+    const lines = [PriceLine(18000, 2), PriceLine(15000, 1)];
     final totals = computeTotals(lines,
         txnDiscount: const Discount.amount(1000), taxBps: 1100);
 

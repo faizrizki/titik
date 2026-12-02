@@ -69,10 +69,10 @@ class _SplashScreenState extends State<SplashScreen> {
               decoration: const BoxDecoration(
                   shape: BoxShape.circle, color: Color(0xFF124F3D))),
         ),
-        Center(
+        const Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: const [
+            children: [
               _Logo(size: 64, color: Colors.white),
               SizedBox(height: 10),
               Text('POS UNTUK USAHA ANDA',

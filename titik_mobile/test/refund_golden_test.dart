@@ -6,8 +6,8 @@ import 'package:titik_mobile/core/pricing.dart';
 /// kedua tes harus diperbarui bersama (BR-11: server identik dengan aplikasi).
 void main() {
   // 2 x 18.000 diskon item 10%, 1 x 15.000, diskon transaksi 1.000, pajak 11%.
-  final lines = [
-    PriceLine(18000, 2, const Discount.percent(10)),
+  const lines = [
+    PriceLine(18000, 2, Discount.percent(10)),
     PriceLine(15000, 1),
   ];
   final totals =

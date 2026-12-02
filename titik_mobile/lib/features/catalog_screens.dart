@@ -342,9 +342,9 @@ class CartScreen extends StatelessWidget {
       listenable: s,
       builder: (context, _) {
         if (s.cart.isEmpty) {
-          return Screen(
+          return const Screen(
             title: 'Keranjang',
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.only(top: 80),
               child: Center(
                   child: Text('Keranjang kosong. Pilih produk di katalog.',
