@@ -38,4 +38,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t titik-api:${{ github.sha }} titik_api
+      - run: docker build -t titik-api:${{ github.sha }} .
