@@ -110,6 +110,49 @@ class _SplashScreenState extends State<SplashScreen> {
 }
 
 /// M02 - Masuk kasir
+class _DemoRole {
+  const _DemoRole(this.label, this.email, this.desc);
+  final String label;
+  final String email;
+  final String desc;
+}
+
+const _demoRoles = [
+  _DemoRole('Kasir', 'sari@kopisudut.id', 'Jual, terima pembayaran, tutup shift. Retur perlu PIN manajer.'),
+  _DemoRole('Manajer', 'dimas@kopisudut.id', 'Seperti kasir, plus ringkasan penjualan hari ini.'),
+  _DemoRole('Owner', 'owner@kopisudut.id', 'Semua akses, plus ringkasan 7 hari dengan grafik.'),
+];
+
+class _RoleTile extends StatelessWidget {
+  const _RoleTile({required this.role, required this.onTap});
+  final _DemoRole role;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14), side: const BorderSide(color: TK.neutralBg)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Masuk sebagai ${role.label}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: TK.gd)),
+                  const SizedBox(height: 2),
+                  Text(role.desc, style: const TextStyle(fontSize: 12, color: TK.mut)),
+                ]),
+              ),
+              const Icon(Icons.chevron_right, color: TK.g),
+            ]),
+          ),
+        ),
+      );
+}
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
   @override
@@ -209,6 +252,20 @@ class _LoginScreenState extends State<LoginScreen> {
                 body: 'Server simulasi di dalam aplikasi. Atur API_BASE_URL untuk backend sungguhan.',
                 icon: Icons.science_outlined),
             gap12,
+            const Cap('Coba sebagai'),
+            for (final r in _demoRoles) ...[
+              _RoleTile(
+                role: r,
+                onTap: _busy
+                    ? null
+                    : () {
+                        _email.text = r.email;
+                        _pass.text = 'rahasia123';
+                        _submit();
+                      },
+              ),
+              const SizedBox(height: 8),
+            ],
           ],
           const TkBanner('Internet hanya dibutuhkan saat masuk',
               body: 'Setelah itu aplikasi tetap bisa menjual saat koneksi putus.',
