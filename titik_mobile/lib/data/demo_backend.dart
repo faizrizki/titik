@@ -110,6 +110,13 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway {
   }
 
   // ===== AuthApi =====
+  // Akun yang sama dengan seed titik_api (kata sandi rahasia123).
+  static const _demoUsers = <String, ({String id, String name, String role})>{
+    'sari@kopisudut.id': (id: 'u-sari', name: 'Sari Lestari', role: 'cashier'),
+    'dimas@kopisudut.id': (id: 'u-dimas', name: 'Dimas Prakoso', role: 'manager'),
+    'owner@kopisudut.id': (id: 'u-owner', name: 'Owner Kopi Sudut', role: 'owner'),
+  };
+
   @override
   Future<(Session, AuthTokens)> login(String email, String password) async {
     if (!online) throw const SyncException('Tidak ada koneksi');
@@ -117,7 +124,8 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway {
       throw const SyncException('Terlalu banyak percobaan. Coba lagi nanti.',
           permanent: false, status: 429);
     }
-    if (email.trim().toLowerCase() != 'sari@kopisudut.id' || password != 'rahasia123') {
+    final user = _demoUsers[email.trim().toLowerCase()];
+    if (user == null || password != 'rahasia123') {
       _loginFails++;
       throw const SyncException('Email atau kata sandi salah.', permanent: true, status: 401);
     }
@@ -125,16 +133,19 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway {
     const salt = 'demo-salt';
     return (
       Session(
-        userId: 'u-sari',
-        name: 'Sari Lestari',
-        role: 'cashier',
+        userId: user.id,
+        name: user.name,
+        role: user.role,
         tenantId: 't-kopi-sudut',
         businessName: 'Kopi Sudut',
         branchId: 'b-dipatiukur',
         branchName: 'Sudut Dipatiukur',
         taxBps: taxBps,
+        // Manajer dan owner dapat menyetujui void/retur dengan PIN 1234 (sama dengan titik_api).
         approvers: [
-          Approver(id: 'u-dimas', name: 'Dimas Prakoso', salt: salt, pinHash: hashPin(salt, '1234')),
+          for (final u in _demoUsers.values)
+            if (u.role != 'cashier')
+              Approver(id: u.id, name: u.name, salt: salt, pinHash: hashPin(salt, '1234')),
         ],
       ),
       const AuthTokens('demo-access', 'demo-refresh')
