@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -49,7 +51,13 @@ func run(log *slog.Logger) error {
 		}
 		st = m
 		if secret == "" {
-			secret = "dev-only-secret-dev-only-secret-0123"
+			// Rahasia acak per proses: token tidak bisa dipalsukan dari nilai di kode,
+			// dan sesi memang ikut hilang bersama data in-memory saat restart.
+			b := make([]byte, 32)
+			if _, err := rand.Read(b); err != nil {
+				return err
+			}
+			secret = hex.EncodeToString(b)
 		}
 	} else {
 		p, err := pg.Open(ctx, dsn)

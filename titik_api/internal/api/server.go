@@ -21,7 +21,7 @@ type Server struct {
 	Secret      []byte
 	TokenTTL    time.Duration
 	RefreshTTL  time.Duration
-	AllowOrigin string // CORS untuk web admin, mis. http://localhost:3000
+	AllowOrigin string // origin CORS yang diizinkan, dipisah koma, mis. https://a.github.io,http://localhost:3000
 	Log         *slog.Logger
 	Now         func() time.Time
 
@@ -138,13 +138,20 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 }
 
 func (s *Server) cors(next http.Handler) http.Handler {
+	allowed := map[string]bool{}
+	for _, o := range strings.Split(s.AllowOrigin, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			allowed[o] = true
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.AllowOrigin != "" && r.Header.Get("Origin") == s.AllowOrigin {
+		if o := r.Header.Get("Origin"); o != "" && allowed[o] {
 			h := w.Header()
-			h.Set("Access-Control-Allow-Origin", s.AllowOrigin)
-			h.Set("Vary", "Origin")
+			h.Set("Access-Control-Allow-Origin", o)
+			h.Add("Vary", "Origin")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+			h.Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

@@ -1,0 +1,16 @@
+# Blueprint Render: API demo gratis (store in-memory, data demo kembali bersih tiap restart).
+# Cara pakai: dashboard.render.com -> New -> Blueprint -> pilih repo ini.
+services:
+  - type: web
+    name: titik-api
+    runtime: docker
+    plan: free
+    dockerContext: titik_api
+    dockerfilePath: titik_api/Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # DATABASE_URL sengaja tidak diisi: API memakai store in-memory + akun demo.
+      # JWT_SECRET kosong: API membuat rahasia acak tiap start (mode in-memory).
+      - key: CORS_ORIGIN
+        value: https://faizrizki.github.io,http://localhost:3000
