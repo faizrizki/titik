@@ -1,16 +1,19 @@
-# Deploy API demo gratis (Zeabur)
+# Deploy API demo gratis (Northflank)
 
-API berjalan tanpa database (store in-memory + akun demo). Data kembali bersih tiap proses start.
-Paket gratis Zeabur tidak meminta kartu dan menidurkan layanan saat sepi; saat bangun, proses mulai
-ulang sehingga data demo dan sesi login ikut kembali ke awal (rahasia JWT diacak tiap start).
+API berjalan tanpa database (store in-memory + akun demo). Data kembali bersih tiap proses start,
+dan rahasia JWT diacak tiap start, jadi sesi login ikut hilang saat restart.
 
-1. Buka https://zeabur.com, daftar dengan akun GitHub.
-2. Buat project baru, **Deploy service -> GitHub -> repo `titik`**.
-3. Di service itu, tab **Settings -> Root Directory**: isi `titik_api` (Dockerfile ada di sana).
-4. Tab **Variables**: tambahkan
+Catatan: paket gratis penyedia hosting sering berubah. Cek syaratnya di northflank.com sebelum mendaftar.
+
+1. Daftar di https://northflank.com (akun GitHub). Kalau pendaftaran meminta kartu, berhenti.
+2. Buat project baru, lalu **Create new -> Service -> Combined** (build + deploy).
+3. **Repository:** hubungkan GitHub, pilih `faizrizki/titik`, branch `main`.
+4. **Build:** tipe Dockerfile, *Dockerfile location* `/titik_api/Dockerfile`, *Build context* `/titik_api`.
+5. **Networking:** port `8080`, protokol HTTP, **publik** (Northflank memberi alamat `https://...code.run`).
+6. **Environment variables (runtime):**
    - `CORS_ORIGIN` = `https://faizrizki.github.io,http://localhost:3000`
    - jangan isi `DATABASE_URL` dan `JWT_SECRET`.
-5. Tab **Networking**: **Generate Domain**, mis. `titik-api.zeabur.app`.
-6. Cek `https://<domain>/healthz` (harus `{"status":"ok"}`).
-7. Di GitHub repo: Settings -> Secrets and variables -> Actions -> Variables, buat
-   `DEMO_API_BASE_URL` = `https://<domain>`, lalu jalankan ulang workflow `pages`.
+7. **Resources:** pilih ukuran terkecil yang gratis (1 instance).
+8. Cek `https://<alamat>/healthz` (harus `{"status":"ok"}`).
+9. Di GitHub repo: Settings -> Secrets and variables -> Actions -> Variables, buat
+   `DEMO_API_BASE_URL` = `https://<alamat>`, lalu jalankan ulang workflow `pages`.
