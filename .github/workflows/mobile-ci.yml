@@ -1,0 +1,71 @@
+name: mobile-ci
+on:
+  push:
+    branches: [main]
+    # titik_api/** ikut: perubahan kontrak API bisa mematahkan aplikasi (job e2e).
+    paths: ["titik_mobile/**", "titik_api/**", ".github/workflows/mobile-ci.yml"]
+  pull_request:
+    paths: ["titik_mobile/**", "titik_api/**", ".github/workflows/mobile-ci.yml"]
+
+concurrency:
+  group: mobile-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: titik_mobile
+
+env:
+  FLUTTER_VERSION: "3.32.0"
+
+jobs:
+  test:
+    name: analyze + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      # sqflite_common_ffi (tes SQLite) butuh pustaka SQLite sistem.
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+        working-directory: .
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  e2e:
+    name: e2e aplikasi <-> API
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: titik_api/go.mod
+          cache-dependency-path: titik_api/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+        working-directory: .
+      - name: Jalankan API (store in-memory, data demo)
+        working-directory: titik_api
+        run: |
+          go build -o "$RUNNER_TEMP/titik-api" ./cmd/api
+          PORT=8080 "$RUNNER_TEMP/titik-api" > "$RUNNER_TEMP/api.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8080/healthz && exit 0
+            sleep 1
+          done
+          echo "API tidak siap"; cat "$RUNNER_TEMP/api.log"; exit 1
+      - run: flutter pub get
+      - run: flutter test test/e2e_titik_api_test.dart --dart-define=E2E_API=http://localhost:8080
+      - name: Log API (bila gagal)
+        if: failure()
+        working-directory: .
+        run: cat "$RUNNER_TEMP/api.log"
