@@ -1,0 +1,75 @@
+# titik
+
+[![api-ci](https://github.com/faizrizki/titik/actions/workflows/api-ci.yml/badge.svg)](https://github.com/faizrizki/titik/actions/workflows/api-ci.yml)
+[![mobile-ci](https://github.com/faizrizki/titik/actions/workflows/mobile-ci.yml/badge.svg)](https://github.com/faizrizki/titik/actions/workflows/mobile-ci.yml)
+[![Lisensi: MIT](https://img.shields.io/badge/lisensi-MIT-blue.svg)](LICENSE)
+
+Sistem kasir (POS) untuk UMKM yang **tetap bisa berjualan tanpa internet**. Aplikasi kasir
+Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jaringan kembali.
+
+| Bagian | Isi | Teknologi |
+|---|---|---|
+| [`titik_mobile/`](titik_mobile) | Aplikasi kasir: katalog, keranjang, pembayaran, shift, riwayat, void/retur, struk, printer | Flutter, SQLite, outbox sinkronisasi |
+| [`titik_api/`](titik_api) | Backend: autentikasi, sinkronisasi idempoten, retur, stok | Go (stdlib `net/http`), PostgreSQL / in-memory, OpenAPI |
+
+Web admin belum dibuat. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
+
+## Yang menarik secara teknis
+
+- **Offline-first.** Setiap aksi (buka shift, bayar, tutup shift) ditulis ke antrean *outbox* lokal
+  dan dikirim ulang dengan *backoff* sampai berhasil.
+- **Sinkronisasi idempoten.** Klien membuat UUID untuk setiap operasi (`op_id`). Server mencatatnya
+  dalam transaksi database yang sama dengan efeknya, sehingga kirim ulang setelah jaringan putus
+  tidak menggandakan transaksi.
+- **Hitungan uang identik di klien dan server.** Diskon item, diskon transaksi, pajak, dan retur
+  parsial bertahap memakai rumus yang sama persis. Angka acuan (total 51.504, retur bertahap
+  17.603 + 16.298 + 17.603) diuji di Dart, Go, dan e2e, supaya rumus tidak diam-diam menyimpang.
+- **Retur aman dari balapan.** Baris transaksi dikunci sebelum dibaca, jadi dua retur bersamaan tidak
+  bisa melebihi nilai transaksi. Retur butuh PIN manajer dan tercatat di audit log.
+- **Sesi.** Access token JWT berumur pendek, refresh token buram dengan rotasi dan deteksi pemakaian
+  ulang (terdeteksi, semua sesi dicabut). Hash kata sandi PBKDF2.
+- **Isolasi tenant.** `tenant_id` selalu diambil dari token, tidak pernah dari body.
+- **Kontrak API** ada di [`titik_api/openapi/openapi.yaml`](titik_api/openapi/openapi.yaml) dan di-lint di CI.
+
+## Menjalankan
+
+Prasyarat: Go 1.24+, Flutter 3.32+.
+
+```bash
+# 1) API (data di memori, akun demo otomatis), http://localhost:8080
+cd titik_api && go run ./cmd/api
+
+# 2) Aplikasi, terhubung ke API
+cd titik_mobile && flutter run --dart-define=API_BASE_URL=http://localhost:8080
+# Tanpa --dart-define, aplikasi jalan sepenuhnya offline dengan data demo.
+```
+
+Di HP Android lewat USB: `adb reverse tcp:8080 tcp:8080`, lalu pakai alamat `http://localhost:8080`.
+
+Akun demo (kata sandi `rahasia123`): `sari@kopisudut.id` (kasir), `dimas@kopisudut.id` (manajer),
+`owner@kopisudut.id`. PIN manajer: `1234`. Semuanya data fiktif untuk demo.
+
+## Tes
+
+```bash
+cd titik_api && go test ./...                      # domain, handler, (+ Postgres bila TEST_DATABASE_URL di-set)
+cd titik_mobile && flutter test                    # unit + widget
+cd titik_mobile && flutter test test/e2e_titik_api_test.dart --dart-define=E2E_API=http://localhost:8080
+```
+
+CI (GitHub Actions) menjalankan semuanya: `go vet`, `go test -race` dengan PostgreSQL 16, lint OpenAPI,
+build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terhadap API sungguhan.
+
+## Peta jalan
+
+- [x] Aplikasi kasir offline-first, sinkronisasi, shift, void/retur
+- [x] API Go + PostgreSQL, refresh token, retur dengan formula sama dengan aplikasi
+- [x] CI untuk API dan aplikasi
+- [ ] Demo web publik
+- [ ] Web admin (laporan, produk, pengguna)
+- [ ] QRIS (Midtrans/Xendit)
+- [ ] Validasi tarif pajak di server, nomor transaksi unik lintas perangkat
+
+## Lisensi
+
+[MIT](LICENSE) © 2026 Muhammad Rizki

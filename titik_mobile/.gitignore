@@ -3,6 +3,5 @@ build/
 .idea/
 *.iml
 .flutter-plugins*
-pubspec.lock
 
 .kotlin/

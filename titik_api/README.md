@@ -1,15 +1,9 @@
 # titik API (Go)
 
-Backend POS UMKM offline-first. Melayani aplikasi kasir Flutter dan web admin Next.js.
+Backend POS UMKM offline-first. Melayani aplikasi kasir Flutter (web admin menyusul).
 Kontrak ada di `openapi/openapi.yaml` (sumber kebenaran).
 
 ## Menjalankan
-
-Pertama kali (mengunduh dependensi, membuat `go.sum`):
-
-```bash
-go mod tidy
-```
 
 Tanpa database (data di memori, akun demo otomatis):
 
@@ -72,23 +66,26 @@ openapi/openapi.yaml     kontrak API
 - **Keamanan dasar:** body dibatasi 1 MiB dan JSON menolak field asing, rate limit login/PIN (per instance),
   verifikasi kata sandi tetap berjalan untuk email tak dikenal (tidak membocorkan keberadaan akun).
 
-## Menyambungkan Flutter
+## Menyambungkan aplikasi Flutter
 
-1. Hasilkan klien Dart dari `openapi/openapi.yaml` (openapi-generator, `dart-dio`).
-2. Emulator Android mengakses host lewat `http://10.0.2.2:8080`.
-3. Ganti `AppState` di aplikasi dengan repository Drift + outbox. Tiap aksi (buka shift, bayar, tutup shift)
-   menulis baris outbox berisi `op_id` UUID; worker mengirim batch ke `/v1/sync/push` berurutan.
-4. `GET /v1/sync/pull?since_rev=<rev terakhir>` memperbarui katalog dan stok lokal.
+Aplikasi ([`../titik_mobile`](../titik_mobile)) memakai adapter `lib/data/titik_api_backend.dart`
+yang menerjemahkan antrean outbox ke kontrak ini. Jalankan dengan
+`flutter run --dart-define=API_BASE_URL=http://localhost:8080`. Emulator Android mengakses host lewat
+`http://10.0.2.2:8080`; HP fisik lewat `adb reverse tcp:8080 tcp:8080`.
+
+Sesi: `POST /v1/auth/login` mengembalikan access token (12 jam) dan refresh token (30 hari);
+`/v1/auth/refresh` memutar refresh token, dan pemakaian ulang token lama mencabut semua sesi.
+`GET /v1/profile` memberi nama toko, cabang, dan tarif pajak.
 
 ## Status verifikasi
 
-- Teruji otomatis di sini: logika domain, token/hash, seluruh handler (login, RBAC, idempotensi sinkron,
-  penolakan data salah, retur dengan PIN, isolasi tenant) terhadap store in-memory.
-- Lapisan PostgreSQL (`internal/store/pg`) lolos pengecekan tipe tetapi **belum dijalankan** terhadap database
-  sungguhan di lingkungan pembuatnya. Tes integrasinya ada; jalankan `docker compose up -d db` lalu
-  `TEST_DATABASE_URL=... go test ./internal/store/pg` dan laporkan bila ada error SQL.
+- Teruji otomatis: logika domain (termasuk rencana retur dengan angka acuan yang sama dengan aplikasi),
+  token/hash, seluruh handler terhadap store in-memory, dan lapisan PostgreSQL (migrasi, refresh token,
+  retur bersamaan) terhadap PostgreSQL 16 di CI.
+- Tes e2e aplikasi terhadap API ada di `../titik_mobile/test/e2e_titik_api_test.dart` dan jalan di CI.
 
 ## Belum ada (sengaja)
 
-Refresh token, reset kata sandi, pembayaran QRIS (webhook Midtrans/Xendit), laporan/agregasi untuk web admin,
-manajemen tim, audit log API, rate limit terdistribusi (Redis), dan observabilitas (Sentry/metrics).
+Reset kata sandi, pembayaran QRIS (webhook Midtrans/Xendit), laporan/agregasi untuk web admin,
+manajemen tim, validasi tarif pajak di server, nomor transaksi unik lintas perangkat,
+rate limit terdistribusi (Redis), dan observabilitas (Sentry/metrics).
