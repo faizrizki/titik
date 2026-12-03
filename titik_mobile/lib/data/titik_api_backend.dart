@@ -454,6 +454,28 @@ class TitikApiBackend
         headers: h, body: jsonEncode({'active': false})));
   }
 
+  @override
+  Future<int> adjustStock(String productId, int delta, String note) async {
+    final r = await _send((h) => _c.post(_u('/v1/stock/adjustments'),
+        headers: h,
+        body: jsonEncode({'product_id': productId, 'delta': delta, 'note': note.trim()})));
+    return (_json(r)['balance'] as num).toInt();
+  }
+
+  @override
+  Future<List<StockMove>> stockMovements({String? productId, int limit = 100}) async {
+    final r = await _send((h) => _c.get(
+        _u('/v1/stock/movements', {
+          if (productId != null && productId.isNotEmpty) 'product_id': productId,
+          'limit': '$limit',
+        }),
+        headers: h));
+    return [
+      for (final e in (_json(r)['items'] as List).cast<Map>())
+        StockMove.fromApi(e.cast<String, dynamic>())
+    ];
+  }
+
   // ---------- retur ----------
 
   @override

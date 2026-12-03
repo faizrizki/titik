@@ -16,7 +16,7 @@ Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jar
 
 **Coba di Android:** unduh APK demo dari [Releases](https://github.com/faizrizki/titik/releases/tag/v1.1.0-demo) (`titik-demo-arm64.apk` untuk HP modern). Berjalan offline, tanpa server. Di layar login ada tombol sekali ketuk untuk peran Kasir, Manajer, dan Owner.
 
-**Web admin** (owner dan manajer): Profil → Admin. Dasbor penjualan dengan rentang tanggal bebas, kelola produk (tambah, ubah, nonaktifkan), dan daftar transaksi dengan filter serta ekspor CSV. Tata letak menyesuaikan layar: menu samping di desktop, menu bawah di HP. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
+**Web admin** (owner dan manajer): Profil → Admin. Dasbor penjualan dengan rentang tanggal bebas, kelola produk (tambah, ubah, nonaktifkan, atur stok dengan riwayat), dan daftar transaksi dengan filter serta ekspor CSV. Tata letak menyesuaikan layar: menu samping di desktop, menu bawah di HP. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
 
 ## Tampilan
 
@@ -97,7 +97,7 @@ Proyek ini dibangun dari PRD "POS UMKM (Web + Mobile)". Ringkasnya:
 | Autentikasi aman | Selesai | JWT pendek, refresh token berputar, pembatas login |
 | QRIS | Simulasi | Pembayaran nyata butuh akun merchant dan server publik |
 | Tim dan hak akses, audit log (layar), ekspor PDF | Belum | Audit log sudah dicatat di server, belum ada layarnya |
-| Penyesuaian stok dan riwayat pergerakan | Berikutnya | Lihat peta jalan |
+| Penyesuaian stok dan riwayat pergerakan | Selesai | Owner/manajer, alasan wajib, tercatat di audit log server |
 
 **Web admin memakai Flutter, bukan Next.js.** PRD membayangkan web dan mobile terpisah. Di sini
 keduanya satu basis kode Flutter: layar admin yang sama tampil sebagai menu samping di desktop dan
@@ -120,7 +120,7 @@ bila aplikasi dibangun dengan `API_BASE_URL` dan API berjalan.
 - [x] Web admin: dasbor penjualan dan kelola produk (di aplikasi yang sama, jalan di demo offline)
 - [x] Web admin: transaksi dengan filter dan ekspor CSV
 - [x] Dasbor owner/manajer membaca transaksi semua perangkat lewat server (`GET /v1/transactions?since_rev=`)
-- [ ] Penyesuaian stok, riwayat pergerakan, peringatan stok rendah
+- [x] Penyesuaian stok manual dengan alasan dan riwayat pergerakan stok (peringatan stok rendah sudah ada di daftar produk)
 - [ ] Web admin: tim dan akses (butuh server)
 - [ ] QRIS (Midtrans/Xendit)
 - [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas)

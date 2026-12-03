@@ -43,6 +43,8 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
   final Map<String, int> _tombstoneVersion = {};
   final Map<String, int> serverStock = {};
   final Map<String, int> _stockVersion = {};
+  final List<StockMove> _moves = [];
+  String _actor = 'Anda';
   final Map<String, (int, int)> _priceVersion = {}; // productId -> (versi, harga)
   final Map<String, Map<String, dynamic>> orders = {};
   final Map<String, Set<String>> orderFlags = {};
@@ -150,6 +152,7 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
     _prods[id] = (++_version, p);
     serverStock[id] = initialStock;
     _stockVersion[id] = ++_version;
+    if (initialStock > 0) _move(id, initialStock, 'opening');
     return p;
   }
 
@@ -184,6 +187,47 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
       throw const SyncException('Produk tidak ditemukan.', permanent: true, status: 404);
     }
     deleteProduct(id);
+  }
+
+  void _move(String pid, int delta, String reason, {String ref = '', String note = '', String by = ''}) {
+    _moves.add(StockMove(
+        id: '${_moves.length + 1}',
+        productId: pid,
+        delta: delta,
+        reason: reason,
+        time: _now(),
+        note: note,
+        by: by));
+  }
+
+  @override
+  Future<int> adjustStock(String productId, int delta, String note) async {
+    _gate();
+    if (!_prods.containsKey(productId)) {
+      throw const SyncException('Produk tidak ditemukan.', permanent: true, status: 404);
+    }
+    if (delta == 0 || note.trim().isEmpty) {
+      throw const SyncException('Jumlah tidak boleh nol dan alasan wajib diisi.',
+          permanent: true, status: 422);
+    }
+    final cur = serverStock[productId] ?? 0;
+    if (cur + delta < 0) {
+      throw SyncException('Stok tidak boleh negatif (sekarang $cur).',
+          permanent: true, status: 422);
+    }
+    serverStock[productId] = cur + delta;
+    _stockVersion[productId] = ++_version;
+    _move(productId, delta, 'adjustment', note: note.trim(), by: _actor);
+    return cur + delta;
+  }
+
+  @override
+  Future<List<StockMove>> stockMovements({String? productId, int limit = 100}) async {
+    _gate();
+    return [
+      for (final m in _moves.reversed)
+        if (productId == null || productId.isEmpty || m.productId == productId) m
+    ].take(limit).toList();
   }
 
   // ---- ubah katalog di sisi server (dipakai tes) ----
@@ -233,6 +277,7 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
       throw const SyncException('Email atau kata sandi salah.', permanent: true, status: 401);
     }
     _loginFails = 0;
+    _actor = user.name;
     const salt = 'demo-salt';
     return (
       Session(
@@ -312,6 +357,7 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
       final bal = (serverStock[pid] ?? 0) - (i['qty'] as num).toInt();
       serverStock[pid] = bal;
       _stockVersion[pid] = ++_version;
+      _move(pid, -(i['qty'] as num).toInt(), 'sale', ref: uuid);
       if (bal < 0) flags.add('negative_stock'); // BR-06: tetap diterima
     }
     orders[uuid] = o;
@@ -333,6 +379,8 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
     for (final e in (r['items'] as Map).entries) {
       serverStock[e.key as String] = (serverStock[e.key] ?? 0) + (e.value as num).toInt();
       _stockVersion[e.key as String] = ++_version;
+      _move(e.key as String, (e.value as num).toInt(), r['fullVoid'] == true ? 'void' : 'return',
+          ref: uuid);
     }
     refunds[uuid] = r;
     return const PushResult();

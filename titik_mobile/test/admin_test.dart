@@ -87,6 +87,39 @@ void main() {
           throwsA(isA<SyncException>().having((e) => e.status, 'status', 409)));
     });
 
+    test('penyesuaian stok: tersinkron ke perangkat lain, riwayat tercatat, negatif ditolak', () async {
+      final b = await Rig.create();
+      final a = await _rigAs('dimas@kopisudut.id', server: b.server);
+      final before = a.state.stock['p2']!;
+
+      final bal = await a.state.adjustStock('p2', -3, 'Rusak');
+      expect(bal, before - 3);
+      expect(a.state.stock['p2'], before - 3);
+      await b.sync.syncNow(force: true);
+      expect(b.state.stock['p2'], before - 3);
+
+      await a.state.adjustStock('p2', 10, 'Restock');
+      final h = await a.state.stockMovements(productId: 'p2');
+      expect(h.map((m) => (m.reason, m.delta)).take(2), [('adjustment', 10), ('adjustment', -3)]);
+      expect(h.first.note, 'Restock');
+      expect(h.first.by, 'Dimas Prakoso');
+
+      await expectLater(a.state.adjustStock('p2', -1000, 'Salah'),
+          throwsA(isA<SyncException>().having((e) => e.status, 'status', 422)));
+      await expectLater(
+          a.state.adjustStock('p2', 0, 'x'), throwsA(isA<BusinessRuleException>()));
+      await expectLater(
+          a.state.adjustStock('p2', 1, ' '), throwsA(isA<BusinessRuleException>()));
+      expect(a.state.stock['p2'], before + 7, reason: 'penolakan tidak mengubah stok');
+    });
+
+    test('kasir tidak boleh menyesuaikan stok', () async {
+      final a = await _rigAs('sari@kopisudut.id');
+      await expectLater(
+          a.state.adjustStock('p1', 1, 'x'), throwsA(isA<BusinessRuleException>()));
+      await expectLater(a.state.stockMovements(), throwsA(isA<BusinessRuleException>()));
+    });
+
     test('kasir tidak boleh mengubah katalog', () async {
       final a = await _rigAs('sari@kopisudut.id');
       await expectLater(
@@ -202,6 +235,34 @@ void main() {
       expect(find.text('Es kopi susu'), findsOneWidget);
       expect(find.text('Rp21.000'), findsOneWidget);
       expect(AppState.I.bySku('KOP-020'), isNotNull);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('atur stok lewat dialog: stok berubah dan riwayat tampil', (t) async {
+      _size(t, 1280, 800);
+      await _rigAs('owner@kopisudut.id');
+      final first = AppState.I.search('').first;
+      final before = AppState.I.stock[first.id]!;
+      await t.pumpWidget(host());
+      await t.tap(find.text('Produk'));
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tap(find.byTooltip('Atur stok').first);
+      await t.pumpAndSettle();
+      expect(find.text('Stok sekarang: $before'), findsOneWidget);
+
+      await t.tap(find.text('Simpan penyesuaian'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Isi jumlah'), findsOneWidget);
+
+      final fields = find.byType(TextField);
+      await t.enterText(fields.at(fields.evaluate().length - 2), '4');
+      await t.enterText(fields.last, 'Restock');
+      await t.tap(find.text('Simpan penyesuaian'));
+      await t.pumpAndSettle();
+      expect(AppState.I.stock[first.id], before + 4);
+      expect(find.text('Stok sekarang: ${before + 4}'), findsOneWidget);
+      expect(find.text('+4'), findsOneWidget);
+      expect(find.textContaining('Restock'), findsWidgets);
       expect(t.takeException(), isNull);
     });
 

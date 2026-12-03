@@ -1095,6 +1095,23 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Koreksi stok manual (restock, rusak, hilang, hitung ulang). Hasil server dipakai
+  /// langsung sebagai stok dasar; operasi ini butuh koneksi (tidak lewat outbox).
+  Future<int> adjustStock(String productId, int delta, String note) async {
+    final api = _admin();
+    if (delta == 0) throw const BusinessRuleException('Jumlah penyesuaian tidak boleh nol.');
+    if (note.trim().isEmpty) throw const BusinessRuleException('Alasan wajib diisi.');
+    final bal = await api.adjustStock(productId, delta, note);
+    _serverStock[productId] = bal;
+    await store.apply([Op.put(T.stock, productId, {'productId': productId, 'balance': bal})]);
+    _recomputeStock();
+    notifyListeners();
+    return bal;
+  }
+
+  Future<List<StockMove>> stockMovements({String? productId, int limit = 100}) async =>
+      _admin().stockMovements(productId: productId, limit: limit);
+
   /// Tes: memuat ulang dari database yang sama (simulasi aplikasi ditutup paksa).
   @visibleForTesting
   Future<AppState> reopen() async {

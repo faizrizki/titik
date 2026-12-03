@@ -279,4 +279,41 @@ void main() {
     expect(mgr.refunds.where((x) => x.orderUuid == t.uuid), hasLength(1));
     expect(cashier.cursors.containsKey(SyncKind.txn), isFalse, reason: 'kasir tidak menarik');
   }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('penyesuaian stok: manajer mengoreksi, kasir melihat hasilnya, riwayat tercatat', () async {
+    HttpOverrides.global = null;
+    Future<(AppState, SyncService)> device(String email) async {
+      final tokens = MemoryTokenStore();
+      final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+      final state = AppState(store: MemoryStore(), tokens: tokens)
+        ..auth = api
+        ..catalogAdmin = api;
+      await state.init();
+      final sync = SyncService(
+          state: state, api: api, probe: ManualConnectivity(true), periodic: const Duration(days: 1));
+      state.sync = sync;
+      await state.login(email, 'rahasia123');
+      await sync.syncNow(force: true);
+      return (state, sync);
+    }
+
+    final (mgr, _) = await device('dimas@kopisudut.id');
+    final (cashier, cashierSync) = await device('sari@kopisudut.id');
+    final p = mgr.products.first;
+    final before = mgr.stock[p.id]!;
+
+    final bal = await mgr.adjustStock(p.id, 6, 'Restock e2e');
+    expect(bal, before + 6);
+    await cashierSync.syncNow(force: true);
+    expect(cashier.stock[p.id], before + 6);
+
+    final h = await mgr.stockMovements(productId: p.id, limit: 5);
+    expect(h.first.reason, 'adjustment');
+    expect((h.first.delta, h.first.note, h.first.by), (6, 'Restock e2e', 'Dimas Prakoso'));
+
+    await expectLater(mgr.adjustStock(p.id, -(bal + 1), 'terlalu banyak'),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 422)));
+    await expectLater(
+        cashier.adjustStock(p.id, 1, 'x'), throwsA(isA<BusinessRuleException>()));
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
 }

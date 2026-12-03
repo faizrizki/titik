@@ -276,6 +276,14 @@ class AdminProducts extends StatefulWidget {
 class _AdminProductsState extends State<AdminProducts> {
   String _q = '';
 
+  Future<void> _stock(Product p) async {
+    final msg = await showDialog<String>(
+      context: context,
+      builder: (_) => StockDialog(product: p),
+    );
+    if (msg != null && mounted) toast(context, msg);
+  }
+
   Future<void> _edit([Product? p]) async {
     final msg = await showDialog<String>(
       context: context,
@@ -336,7 +344,8 @@ class _AdminProductsState extends State<AdminProducts> {
                     if (i > 0) const Divider(height: 1),
                     _ProductRow(list[i],
                         stock: s.stock[list[i].id] ?? 0,
-                        onEdit: () => _edit(list[i])),
+                        onEdit: () => _edit(list[i]),
+                        onStock: () => _stock(list[i])),
                   ],
                 ]),
               ),
@@ -348,10 +357,12 @@ class _AdminProductsState extends State<AdminProducts> {
 }
 
 class _ProductRow extends StatelessWidget {
-  const _ProductRow(this.p, {required this.stock, required this.onEdit});
+  const _ProductRow(this.p,
+      {required this.stock, required this.onEdit, required this.onStock});
   final Product p;
   final int stock;
   final VoidCallback onEdit;
+  final VoidCallback onStock;
 
   @override
   Widget build(BuildContext context) {
@@ -382,7 +393,12 @@ class _ProductRow extends StatelessWidget {
                 textAlign: TextAlign.right,
                 style: TextStyle(fontSize: 13, color: low ? TK.bad : TK.mut)),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Atur stok',
+            onPressed: onStock,
+            icon: const Icon(Icons.inventory_2_outlined, size: 20, color: TK.g),
+          ),
           const Icon(Icons.edit_outlined, size: 18, color: TK.g),
         ]),
       ),
@@ -600,6 +616,163 @@ class _ProductDialogState extends State<ProductDialog> {
             style: FilledButton.styleFrom(backgroundColor: TK.g),
             child: Text(_busy ? 'Menyimpan…' : 'Simpan')),
       ],
+    );
+  }
+}
+
+/// Koreksi stok satu produk (tambah atau kurangi, dengan alasan) beserta riwayatnya.
+class StockDialog extends StatefulWidget {
+  const StockDialog({super.key, required this.product});
+  final Product product;
+  @override
+  State<StockDialog> createState() => _StockDialogState();
+}
+
+class _StockDialogState extends State<StockDialog> {
+  final _qty = TextEditingController();
+  final _note = TextEditingController();
+  bool _add = true;
+  bool _busy = false;
+  String? _error;
+  late Future<List<StockMove>> _history = _load();
+
+  Future<List<StockMove>> _load() =>
+      AppState.I.stockMovements(productId: widget.product.id, limit: 30);
+
+  Future<void> _save() async {
+    final n = int.tryParse(_qty.text.trim()) ?? 0;
+    if (n <= 0) {
+      setState(() => _error = 'Isi jumlah yang lebih dari nol.');
+      return;
+    }
+    if (_note.text.trim().isEmpty) {
+      setState(() => _error = 'Alasan wajib diisi, mis. Restock, Rusak, Hitung ulang.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final bal = await AppState.I
+          .adjustStock(widget.product.id, _add ? n : -n, _note.text.trim());
+      if (!mounted) return;
+      setState(() {
+        _qty.clear();
+        _note.clear();
+        _history = _load();
+      });
+      toast(context, 'Stok ${widget.product.name} sekarang $bal');
+    } on SyncException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on BusinessRuleException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppState.I;
+    return AlertDialog(
+      backgroundColor: TK.bg,
+      title: Text('Stok ${widget.product.name}'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: ListenableBuilder(
+            listenable: s,
+            builder: (context, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Stok sekarang: ${s.stock[widget.product.id] ?? 0}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  gap12,
+                  if (_error != null) ...[
+                    Text(_error!,
+                        style: const TextStyle(
+                            color: TK.bad, fontSize: 13, fontWeight: FontWeight.w600)),
+                    gap12,
+                  ],
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('Tambah')),
+                      ButtonSegment(value: false, label: Text('Kurangi')),
+                    ],
+                    selected: {_add},
+                    onSelectionChanged: (v) => setState(() => _add = v.first),
+                  ),
+                  gap12,
+                  TkField(
+                      label: 'Jumlah',
+                      controller: _qty,
+                      keyboard: TextInputType.number,
+                      digitsOnly: true),
+                  gap12,
+                  TkField(label: 'Alasan', controller: _note, hint: 'mis. Restock, Rusak'),
+                  gap12,
+                  TkButton(_busy ? 'Menyimpan…' : 'Simpan penyesuaian',
+                      small: true, onPressed: _busy ? null : _save),
+                  gap16,
+                  const Text('Riwayat terbaru',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: TK.mut)),
+                  gap8,
+                  FutureBuilder<List<StockMove>>(
+                    future: _history,
+                    builder: (context, snap) {
+                      if (snap.connectionState != ConnectionState.done) {
+                        return const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                      }
+                      if (snap.hasError) {
+                        return const Text('Riwayat belum bisa dimuat. Periksa koneksi.',
+                            style: TextStyle(color: TK.mut, fontSize: 13));
+                      }
+                      final list = snap.data!;
+                      if (list.isEmpty) {
+                        return const Text('Belum ada pergerakan.',
+                            style: TextStyle(color: TK.mut, fontSize: 13));
+                      }
+                      return Column(children: [for (final m in list) _MoveRow(m)]);
+                    },
+                  ),
+                ]),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
+      ],
+    );
+  }
+}
+
+class _MoveRow extends StatelessWidget {
+  const _MoveRow(this.m);
+  final StockMove m;
+  @override
+  Widget build(BuildContext context) {
+    final detail = [
+      if (m.note.isNotEmpty) m.note,
+      if (m.by.isNotEmpty) m.by,
+      '${tanggal(m.time)} ${hhmm(m.time)}',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(m.reasonLabel, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            Text(detail, style: const TextStyle(fontSize: 12, color: TK.mut)),
+          ]),
+        ),
+        Text(m.delta > 0 ? '+${m.delta}' : '${m.delta}',
+            style: TextStyle(
+                fontWeight: FontWeight.w700, color: m.delta > 0 ? TK.g : TK.bad)),
+      ]),
     );
   }
 }

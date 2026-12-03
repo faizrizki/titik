@@ -80,6 +80,12 @@ abstract class CatalogAdminApi {
 
   /// Nonaktif = hilang dari katalog kasir; transaksi lama tetap utuh.
   Future<void> deactivateProduct(String id);
+
+  /// Koreksi stok manual (delta tidak nol, alasan wajib). Mengembalikan saldo baru.
+  Future<int> adjustStock(String productId, int delta, String note);
+
+  /// Riwayat stok cabang, terbaru dulu. [productId] kosong = semua produk.
+  Future<List<StockMove>> stockMovements({String? productId, int limit = 100});
 }
 
 abstract class AuthApi {

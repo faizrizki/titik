@@ -382,4 +382,51 @@ void main() {
       expect(page.nextCursor, isNull);
     });
   });
+
+  group('stok manual', () {
+    test('adjustStock mengirim POST /v1/stock/adjustments dan mengembalikan saldo', () async {
+      late http.Request seen;
+      final a = api(MockClient((r) async {
+        seen = r;
+        return http.Response(jsonEncode({'product_id': 'p', 'balance': 7}), 200);
+      }));
+      expect(await a.adjustStock('p', -3, ' Rusak '), 7);
+      expect(seen.method, 'POST');
+      expect(seen.url.path, '/v1/stock/adjustments');
+      expect(jsonDecode(seen.body), {'product_id': 'p', 'delta': -3, 'note': 'Rusak'});
+    });
+
+    test('stockMovements memetakan riwayat dan meneruskan filter', () async {
+      late Uri seen;
+      final a = api(MockClient((r) async {
+        seen = r.url;
+        return http.Response(
+            jsonEncode({
+              'items': [
+                {
+                  'id': '9', 'product_id': 'p', 'delta': -3, 'reason': 'adjustment',
+                  'note': 'Rusak', 'by': 'Dimas', 'created_at': '2026-11-23T02:00:00Z'
+                },
+                {'id': '8', 'product_id': 'p', 'delta': 5, 'reason': 'opening',
+                 'created_at': '2026-11-22T02:00:00Z'},
+              ]
+            }),
+            200);
+      }));
+      final h = await a.stockMovements(productId: 'p', limit: 30);
+      expect(seen.queryParameters, {'product_id': 'p', 'limit': '30'});
+      expect(h.map((m) => m.reasonLabel), ['Penyesuaian', 'Stok awal']);
+      expect((h.first.delta, h.first.note, h.first.by), (-3, 'Rusak', 'Dimas'));
+    });
+
+    test('422 saldo negatif menjadi galat permanen dengan pesan server', () async {
+      final a = api(MockClient((r) async => http.Response(
+          jsonEncode({'error': {'code': 'invalid', 'message': 'stok tidak boleh negatif'}}), 422)));
+      await expectLater(
+          a.adjustStock('p', -99, 'x'),
+          throwsA(isA<SyncException>()
+              .having((e) => e.permanent, 'permanent', true)
+              .having((e) => e.message, 'message', contains('negatif'))));
+    });
+  });
 }

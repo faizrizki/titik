@@ -644,3 +644,42 @@ class AuthTokens {
   final String access;
   final String refresh;
 }
+
+/// Satu baris riwayat stok sebuah produk. [delta] positif menambah stok.
+class StockMove {
+  const StockMove({
+    required this.id,
+    required this.productId,
+    required this.delta,
+    required this.reason,
+    required this.time,
+    this.note = '',
+    this.by = '',
+  });
+  final String id;
+  final String productId;
+  final int delta;
+  final String reason; // opening | sale | return | void | adjustment
+  final DateTime time;
+  final String note;
+  final String by;
+
+  String get reasonLabel => switch (reason) {
+        'opening' => 'Stok awal',
+        'sale' => 'Penjualan',
+        'return' => 'Retur',
+        'void' => 'Void',
+        'adjustment' => 'Penyesuaian',
+        _ => reason,
+      };
+
+  factory StockMove.fromApi(Map<String, dynamic> j) => StockMove(
+        id: '${j['id']}',
+        productId: j['product_id'] as String,
+        delta: (j['delta'] as num).toInt(),
+        reason: j['reason'] as String,
+        time: DateTime.parse(j['created_at'] as String).toLocal(),
+        note: (j['note'] as String?) ?? '',
+        by: (j['by'] as String?) ?? '',
+      );
+}
