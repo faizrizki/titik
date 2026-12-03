@@ -311,6 +311,12 @@ void main() {
     expect(h.first.reason, 'adjustment');
     expect((h.first.delta, h.first.note, h.first.by), (6, 'Restock e2e', 'Dimas Prakoso'));
 
+    final log = await mgr.auditLog(limit: 5);
+    expect(log.first.action, 'stock.adjust');
+    expect(log.first.actor, 'Dimas Prakoso');
+    expect(log.first.detail, startsWith('+6 · Restock e2e'));
+    await expectLater(cashier.auditLog(), throwsA(isA<BusinessRuleException>()));
+
     await expectLater(mgr.adjustStock(p.id, -(bal + 1), 'terlalu banyak'),
         throwsA(isA<SyncException>().having((e) => e.status, 'status', 422)));
     await expectLater(

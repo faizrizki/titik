@@ -5,6 +5,7 @@ import 'package:titik_mobile/data/app_state.dart';
 import 'package:titik_mobile/data/backend.dart';
 import 'package:titik_mobile/data/demo_backend.dart';
 import 'package:titik_mobile/data/demo_seed.dart';
+import 'package:titik_mobile/data/models.dart';
 import 'package:titik_mobile/features/admin_screens.dart';
 
 import 'helpers.dart';
@@ -118,6 +119,29 @@ void main() {
       await expectLater(
           a.state.adjustStock('p1', 1, 'x'), throwsA(isA<BusinessRuleException>()));
       await expectLater(a.state.stockMovements(), throwsA(isA<BusinessRuleException>()));
+    });
+
+    test('audit log: retur disetujui dan penyesuaian stok tercatat; kasir ditolak', () async {
+      final a = await _rigAs('dimas@kopisudut.id');
+      await a.openShift();
+      final t = await a.sell('p2', qty: 2);
+      await a.state.applyReturn(
+          ReturnRequest(txnId: t.id, fullVoid: false, items: {'p2': 1}, reason: 'Salah pesan', amount: 0),
+          a.manager);
+      await a.sync.syncNow(force: true);
+      a.clock.advance(const Duration(minutes: 5));
+      await a.state.adjustStock('p2', -2, 'Rusak');
+
+      final log = await a.state.auditLog();
+      expect(log.map((r) => r.action), ['stock.adjust', 'return.approve']);
+      expect(log.first.actor, 'Dimas Prakoso');
+      expect(log.first.detail, '-2 · Rusak');
+      expect(log.last.title, 'Retur disetujui');
+      expect(log.last.detail, contains('Salah pesan'));
+      expect(log.last.entityId, t.uuid);
+
+      final c = await _rigAs('sari@kopisudut.id');
+      await expectLater(c.state.auditLog(), throwsA(isA<BusinessRuleException>()));
     });
 
     test('kasir tidak boleh mengubah katalog', () async {
@@ -263,6 +287,22 @@ void main() {
       expect(find.text('Stok sekarang: ${before + 4}'), findsOneWidget);
       expect(find.text('+4'), findsOneWidget);
       expect(find.textContaining('Restock'), findsWidgets);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('tab Audit menampilkan catatan dan bisa disaring', (t) async {
+      _size(t, 1280, 800);
+      final r = await _rigAs('owner@kopisudut.id');
+      await r.state.adjustStock('p1', 5, 'Restock');
+      await t.pumpWidget(host());
+      await t.tap(find.text('Audit'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Penyesuaian stok'), findsOneWidget);
+      expect(find.textContaining('+5 · Restock'), findsOneWidget);
+      await t.tap(find.text('Retur & void'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Penyesuaian stok'), findsNothing);
+      expect(find.text('Belum ada catatan.'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 

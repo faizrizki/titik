@@ -476,6 +476,15 @@ class TitikApiBackend
     ];
   }
 
+  @override
+  Future<List<AuditRow>> auditLog({int limit = 100}) async {
+    final r = await _send((h) => _c.get(_u('/v1/audit', {'limit': '$limit'}), headers: h));
+    return [
+      for (final e in (_json(r)['items'] as List).cast<Map>())
+        AuditRow.fromApi(e.cast<String, dynamic>())
+    ];
+  }
+
   // ---------- retur ----------
 
   @override

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import '../core/format.dart';
 import '../core/pricing.dart';
 import 'backend.dart';
 import 'demo_seed.dart';
@@ -219,6 +220,35 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
     _stockVersion[productId] = ++_version;
     _move(productId, delta, 'adjustment', note: note.trim(), by: _actor);
     return cur + delta;
+  }
+
+  /// Audit log simulasi: diturunkan dari retur yang sudah diterima dan penyesuaian stok.
+  @override
+  Future<List<AuditRow>> auditLog({int limit = 100}) async {
+    _gate();
+    final rows = <AuditRow>[
+      for (final r in refunds.values)
+        AuditRow(
+          id: 'r-${r['uuid']}',
+          actor: (r['approvedByName'] as String?) ?? '',
+          action: 'return.approve',
+          entityId: r['orderUuid'] as String,
+          time: DateTime.fromMillisecondsSinceEpoch((r['time'] as num).toInt()),
+          void_: r['fullVoid'] == true,
+          detail: '${rupiah((r['amount'] as num).toInt())} · ${r['reason'] ?? ''}',
+        ),
+      for (final m in _moves)
+        if (m.reason == 'adjustment')
+          AuditRow(
+            id: 's-${m.id}',
+            actor: m.by,
+            action: 'stock.adjust',
+            entityId: m.productId,
+            time: m.time,
+            detail: '${m.delta > 0 ? '+${m.delta}' : '${m.delta}'} · ${m.note}',
+          ),
+    ]..sort((a, b) => b.time.compareTo(a.time));
+    return rows.take(limit).toList();
   }
 
   @override

@@ -96,7 +96,8 @@ Proyek ini dibangun dari PRD "POS UMKM (Web + Mobile)". Ringkasnya:
 | Peran dan isolasi tenant | Selesai | Kasir, manajer, owner; `tenant_id` dari token |
 | Autentikasi aman | Selesai | JWT pendek, refresh token berputar, pembatas login |
 | QRIS | Simulasi | Pembayaran nyata butuh akun merchant dan server publik |
-| Tim dan hak akses, audit log (layar), ekspor PDF | Belum | Audit log sudah dicatat di server, belum ada layarnya |
+| Audit log (layar) | Selesai | Retur/void disetujui dan penyesuaian stok; demo menampilkan dari satu perangkat |
+| Tim dan hak akses, ekspor PDF | Belum | Butuh server dan desain tambahan |
 | Penyesuaian stok dan riwayat pergerakan | Selesai | Owner/manajer, alasan wajib, tercatat di audit log server |
 
 **Web admin memakai Flutter, bukan Next.js.** PRD membayangkan web dan mobile terpisah. Di sini
@@ -121,6 +122,7 @@ bila aplikasi dibangun dengan `API_BASE_URL` dan API berjalan.
 - [x] Web admin: transaksi dengan filter dan ekspor CSV
 - [x] Dasbor owner/manajer membaca transaksi semua perangkat lewat server (`GET /v1/transactions?since_rev=`)
 - [x] Penyesuaian stok manual dengan alasan dan riwayat pergerakan stok (peringatan stok rendah sudah ada di daftar produk)
+- [x] Web admin: layar audit log (retur/void disetujui, penyesuaian stok)
 - [ ] Web admin: tim dan akses (butuh server)
 - [ ] QRIS (Midtrans/Xendit)
 - [x] Validasi pajak sesuai tarif tenant di server; kasir hanya membaca transaksinya sendiri

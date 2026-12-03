@@ -1,5 +1,6 @@
 import 'package:uuid/uuid.dart';
 
+import '../core/format.dart';
 import '../core/pricing.dart';
 
 enum PayMethod { cash, qris }
@@ -682,4 +683,58 @@ class StockMove {
         note: (j['note'] as String?) ?? '',
         by: (j['by'] as String?) ?? '',
       );
+}
+
+/// Satu baris audit log untuk layar admin: siapa melakukan apa, kapan.
+class AuditRow {
+  const AuditRow({
+    required this.id,
+    required this.actor,
+    required this.action,
+    required this.entityId,
+    required this.time,
+    this.detail = '',
+    this.void_ = false,
+  });
+  final String id;
+  final String actor;
+  final String action; // return.approve | stock.adjust
+  final String entityId; // uuid transaksi (retur) atau produk (stok)
+  final DateTime time;
+  final String detail;
+  final bool void_;
+
+  bool get isReturn => action == 'return.approve';
+  bool get isStock => action == 'stock.adjust';
+
+  String get title => switch (action) {
+        'return.approve' => void_ ? 'Void disetujui' : 'Retur disetujui',
+        'stock.adjust' => 'Penyesuaian stok',
+        _ => action,
+      };
+
+  factory AuditRow.fromApi(Map<String, dynamic> j) {
+    final meta = ((j['meta'] as Map?) ?? const {}).cast<String, dynamic>();
+    final action = j['action'] as String;
+    var detail = '';
+    var isVoid = false;
+    if (action == 'return.approve') {
+      isVoid = meta['kind'] == 'void';
+      final amount = (meta['amount'] as num?)?.toInt() ?? 0;
+      detail = '${rupiah(amount)} · ${meta['reason'] ?? ''}';
+    } else if (action == 'stock.adjust') {
+      final d = (meta['delta'] as num?)?.toInt() ?? 0;
+      detail = '${d > 0 ? '+$d' : '$d'} · ${meta['note'] ?? ''}'
+          '${meta['balance'] != null ? ' · saldo ${meta['balance']}' : ''}';
+    }
+    return AuditRow(
+      id: '${j['id']}',
+      actor: (j['actor'] as String?) ?? '',
+      action: action,
+      entityId: (j['entity_id'] as String?) ?? '',
+      time: DateTime.parse(j['created_at'] as String).toLocal(),
+      detail: detail,
+      void_: isVoid,
+    );
+  }
 }

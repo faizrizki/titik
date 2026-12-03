@@ -1135,6 +1135,9 @@ class AppState extends ChangeNotifier {
     return bal;
   }
 
+  Future<List<AuditRow>> auditLog({int limit = 100}) async =>
+      _admin().auditLog(limit: limit);
+
   Future<List<StockMove>> stockMovements({String? productId, int limit = 100}) async =>
       _admin().stockMovements(productId: productId, limit: limit);
 

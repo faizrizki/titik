@@ -27,6 +27,7 @@ class _AdminScreenState extends State<AdminScreen> {
     (Icons.dashboard_outlined, Icons.dashboard_rounded, 'Dasbor'),
     (Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Produk'),
     (Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'Transaksi'),
+    (Icons.fact_check_outlined, Icons.fact_check_rounded, 'Audit'),
   ];
   final _sel = RangeSel();
 
@@ -44,7 +45,8 @@ class _AdminScreenState extends State<AdminScreen> {
     final body = switch (_tab) {
       0 => AdminDashboard(sel: _sel),
       1 => const AdminProducts(),
-      _ => AdminTransactions(sel: _sel),
+      2 => AdminTransactions(sel: _sel),
+      _ => const AdminAudit(),
     };
     return Scaffold(
       backgroundColor: TK.bg,
@@ -772,6 +774,119 @@ class _MoveRow extends StatelessWidget {
         Text(m.delta > 0 ? '+${m.delta}' : '${m.delta}',
             style: TextStyle(
                 fontWeight: FontWeight.w700, color: m.delta > 0 ? TK.g : TK.bad)),
+      ]),
+    );
+  }
+}
+
+// ===================== Audit log =====================
+
+/// Siapa menyetujui retur/void dan siapa mengoreksi stok, kapan. Hanya owner/manajer.
+class AdminAudit extends StatefulWidget {
+  const AdminAudit({super.key});
+  @override
+  State<AdminAudit> createState() => _AdminAuditState();
+}
+
+class _AdminAuditState extends State<AdminAudit> {
+  late Future<List<AuditRow>> _rows = AppState.I.auditLog(limit: 200);
+  String _filter = 'all'; // all | return | stock
+
+  void _reload() => setState(() => _rows = AppState.I.auditLog(limit: 200));
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppState.I;
+    return _Page(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Wrap(spacing: 8, children: [
+              for (final e in const [
+                ('all', 'Semua'),
+                ('return', 'Retur & void'),
+                ('stock', 'Stok'),
+              ])
+                ChoiceChip(
+                  label: Text(e.$2),
+                  selected: _filter == e.$1,
+                  onSelected: (_) => setState(() => _filter = e.$1),
+                ),
+            ]),
+          ),
+          IconButton(
+              tooltip: 'Muat ulang',
+              onPressed: _reload,
+              icon: const Icon(Icons.refresh, color: TK.g)),
+        ]),
+        gap12,
+        FutureBuilder<List<AuditRow>>(
+          future: _rows,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+            }
+            if (snap.hasError) {
+              final e = snap.error;
+              return TkBanner('Audit log belum bisa dimuat',
+                  body: e is SyncException
+                      ? e.message
+                      : e is BusinessRuleException
+                          ? e.message
+                          : 'Periksa koneksi lalu coba lagi.');
+            }
+            final list = [
+              for (final r in snap.data!)
+                if (_filter == 'all' || (_filter == 'return' ? r.isReturn : r.isStock)) r
+            ];
+            if (list.isEmpty) {
+              return const TkCard(
+                  child: Text('Belum ada catatan.', style: TextStyle(color: TK.mut)));
+            }
+            return TkCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: [
+                for (var i = 0; i < list.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  _AuditTile(list[i], s),
+                ],
+              ]),
+            );
+          },
+        ),
+      ]),
+    );
+  }
+}
+
+class _AuditTile extends StatelessWidget {
+  const _AuditTile(this.r, this.s);
+  final AuditRow r;
+  final AppState s;
+  @override
+  Widget build(BuildContext context) {
+    final subject = r.isReturn
+        ? (s.txnByUuid(r.entityId)?.id ?? 'Transaksi')
+        : (s.maybeProduct(r.entityId)?.name ?? 'Produk');
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(r.isReturn ? Icons.assignment_return_outlined : Icons.inventory_2_outlined,
+            size: 20, color: r.isReturn ? TK.bad : TK.g),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${r.title} · $subject',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (r.detail.isNotEmpty)
+              Text(r.detail, style: const TextStyle(fontSize: 13, color: TK.ink)),
+            Text(
+                '${r.actor.isEmpty ? 'Sistem' : r.actor} · ${tanggal(r.time)} ${hhmm(r.time)}',
+                style: const TextStyle(fontSize: 12, color: TK.mut)),
+          ]),
+        ),
       ]),
     );
   }

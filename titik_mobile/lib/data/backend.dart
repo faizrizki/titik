@@ -84,6 +84,9 @@ abstract class CatalogAdminApi {
   /// Koreksi stok manual (delta tidak nol, alasan wajib). Mengembalikan saldo baru.
   Future<int> adjustStock(String productId, int delta, String note);
 
+  /// Audit log tenant (retur/void disetujui, penyesuaian stok), terbaru dulu.
+  Future<List<AuditRow>> auditLog({int limit = 100});
+
   /// Riwayat stok cabang, terbaru dulu. [productId] kosong = semua produk.
   Future<List<StockMove>> stockMovements({String? productId, int limit = 100});
 }

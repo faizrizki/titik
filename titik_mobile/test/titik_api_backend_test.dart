@@ -429,4 +429,35 @@ void main() {
               .having((e) => e.message, 'message', contains('negatif'))));
     });
   });
+
+  test('auditLog memetakan retur dan penyesuaian stok menjadi baris yang bisa dibaca', () async {
+    late Uri seen;
+    final a = api(MockClient((r) async {
+      seen = r.url;
+      return http.Response(
+          jsonEncode({
+            'items': [
+              {
+                'id': '2', 'actor': 'Dimas', 'action': 'stock.adjust', 'entity': 'product',
+                'entity_id': 'p1', 'created_at': '2026-11-23T04:00:00Z',
+                'meta': {'delta': -2, 'note': 'Rusak', 'balance': 8}
+              },
+              {
+                'id': '1', 'actor': 'Dimas', 'action': 'return.approve', 'entity': 'transaction',
+                'entity_id': 't1', 'created_at': '2026-11-23T03:00:00Z',
+                'meta': {'kind': 'void', 'amount': 15000, 'reason': 'Salah input'}
+              },
+            ]
+          }),
+          200);
+    }));
+    final rows = await a.auditLog(limit: 50);
+    expect(seen.path, '/v1/audit');
+    expect(seen.queryParameters, {'limit': '50'});
+    expect(rows.first.title, 'Penyesuaian stok');
+    expect(rows.first.detail, '-2 · Rusak · saldo 8');
+    expect(rows.last.title, 'Void disetujui');
+    expect(rows.last.detail, 'Rp15.000 · Salah input');
+    expect(rows.last.entityId, 't1');
+  });
 }
