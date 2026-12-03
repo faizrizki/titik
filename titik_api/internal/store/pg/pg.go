@@ -766,3 +766,73 @@ func (s *Store) CreateReturn(ctx context.Context, sc store.Scope, txnID, retID s
 	}
 	return r, nil
 }
+
+func (s *Store) AdjustStock(ctx context.Context, sc store.Scope, productID string, delta int, note string) (int, error) {
+	if !domain.IsUUID(productID) || sc.BranchID == "" {
+		return 0, store.ErrNotFound
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	// Kunci baris produk agar dua penyesuaian serentak tidak membuat saldo negatif.
+	var id string
+	err = tx.QueryRow(ctx, `SELECT id::text FROM products WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+		productID, sc.TenantID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, store.ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	var bal int
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(delta),0)::int FROM stock_movements
+		WHERE tenant_id = $1 AND branch_id = $2 AND product_id = $3`,
+		sc.TenantID, sc.BranchID, productID).Scan(&bal); err != nil {
+		return 0, err
+	}
+	if bal+delta < 0 {
+		return 0, fmt.Errorf("%w: stok tidak boleh negatif (sekarang %d)", domain.ErrInvalid, bal)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO stock_movements (tenant_id, branch_id, product_id, delta, reason, note, created_by)
+		VALUES ($1,$2,$3,$4,'adjustment',$5,$6)`,
+		sc.TenantID, sc.BranchID, productID, delta, note, sc.UserID); err != nil {
+		return 0, err
+	}
+	meta, _ := json.Marshal(map[string]any{"delta": delta, "note": note, "balance": bal + delta})
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_log (tenant_id, actor_id, action, entity, entity_id, meta)
+		VALUES ($1,$2,'stock.adjust','product',$3,$4::jsonb)`,
+		sc.TenantID, sc.UserID, productID, string(meta)); err != nil {
+		return 0, err
+	}
+	return bal + delta, tx.Commit(ctx)
+}
+
+func (s *Store) StockMovements(ctx context.Context, sc store.Scope, productID string, limit int) ([]domain.StockMovement, error) {
+	out := []domain.StockMovement{}
+	if sc.BranchID == "" || (productID != "" && !domain.IsUUID(productID)) {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id::text, m.product_id::text, m.delta, m.reason, COALESCE(m.ref_id::text,''),
+		       m.note, COALESCE(u.name,''), m.created_at
+		FROM stock_movements m LEFT JOIN users u ON u.id = m.created_by
+		WHERE m.tenant_id = $1 AND m.branch_id = $2 AND ($3 = '' OR m.product_id = NULLIF($3,'')::uuid)
+		ORDER BY m.id DESC LIMIT $4`, sc.TenantID, sc.BranchID, productID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m domain.StockMovement
+		if err := rows.Scan(&m.ID, &m.ProductID, &m.Delta, &m.Reason, &m.RefID, &m.Note, &m.By, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

@@ -165,6 +165,57 @@ paths:
                 properties:
                   branch_id: { type: string, format: uuid }
                   levels: { type: object, additionalProperties: { type: integer }, description: "product_id -> jumlah" }
+  /v1/stock/adjustments:
+    post:
+      tags: [catalog]
+      summary: Penyesuaian stok manual (owner/manajer)
+      description: |
+        Menambah (`delta` > 0) atau mengurangi (`delta` < 0) stok cabang, dengan alasan wajib.
+        Dicatat sebagai pergerakan `adjustment` dan di audit log. Saldo tidak boleh negatif (422).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, delta, note]
+              properties:
+                product_id: { type: string, format: uuid }
+                delta: { type: integer, description: "Tidak nol, maksimal 1.000.000 per penyesuaian" }
+                note: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Saldo baru
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product_id: { type: string, format: uuid }
+                  balance: { type: integer }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/stock/movements:
+    get:
+      tags: [catalog]
+      summary: Riwayat pergerakan stok cabang, terbaru dulu (owner/manajer)
+      parameters:
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StockMovement" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/sync/push:
     post:
       tags: [sync]
@@ -393,6 +444,17 @@ components:
         id: { type: string, format: uuid }
         closing_cash: { type: integer, format: int64, minimum: 0 }
         closed_at: { type: string, format: date-time }
+    StockMovement:
+      type: object
+      properties:
+        id: { type: string }
+        product_id: { type: string, format: uuid }
+        delta: { type: integer, description: "Positif menambah stok" }
+        reason: { type: string, enum: [opening, sale, return, void, adjustment] }
+        ref_id: { type: string, format: uuid }
+        note: { type: string }
+        by: { type: string, description: "Nama pelaku, hanya untuk adjustment" }
+        created_at: { type: string, format: date-time }
     Transaction:
       allOf:
         - { $ref: "#/components/schemas/Sale" }

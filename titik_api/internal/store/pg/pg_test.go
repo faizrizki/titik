@@ -433,3 +433,60 @@ func TestTransactionChangesOnPostgres(t *testing.T) {
 		t.Fatalf("limit 1 harus more=true: n=%d more=%v", len(page), more)
 	}
 }
+
+// Penyesuaian stok: saldo, riwayat dengan nama pelaku, tolak negatif, dan dua
+// pengurangan serentak tidak boleh membuat saldo negatif.
+func TestStockAdjustmentOnPostgres(t *testing.T) {
+	s, u := openTestDB(t)
+	ctx := context.Background()
+	sc := store.Scope{TenantID: u.TenantID, BranchID: u.BranchID, UserID: u.ID}
+	p, err := s.CreateProduct(ctx, sc, domain.Product{SKU: "ADJ-" + domain.NewUUID()[:8], Name: "Uji stok", Price: 1000}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bal, err := s.AdjustStock(ctx, sc, p.ID, 3, "restock")
+	if err != nil || bal != 8 {
+		t.Fatalf("saldo 8, dapat %d %v", bal, err)
+	}
+	if _, err := s.AdjustStock(ctx, sc, p.ID, -9, "salah"); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("negatif harus ditolak: %v", err)
+	}
+	if _, err := s.AdjustStock(ctx, sc, domain.NewUUID(), 1, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("produk tak dikenal: %v", err)
+	}
+	other := store.Scope{TenantID: domain.NewUUID(), BranchID: sc.BranchID, UserID: u.ID}
+	if _, err := s.AdjustStock(ctx, other, p.ID, 1, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("tenant lain tidak boleh menyesuaikan: %v", err)
+	}
+
+	// 8 unit, 4 pengurangan serentak @3: paling banyak 2 yang boleh berhasil.
+	done := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() { _, err := s.AdjustStock(ctx, sc, p.ID, -3, "serentak"); done <- err }()
+	}
+	ok := 0
+	for i := 0; i < 4; i++ {
+		if err := <-done; err == nil {
+			ok++
+		} else if !errors.Is(err, domain.ErrInvalid) {
+			t.Fatal(err)
+		}
+	}
+	lv, _ := s.StockLevels(ctx, sc.TenantID, sc.BranchID)
+	if ok != 2 || lv[p.ID] != 2 {
+		t.Fatalf("berhasil=%d saldo=%d (harus 2 dan 2)", ok, lv[p.ID])
+	}
+
+	mv, err := s.StockMovements(ctx, sc, p.ID, 50)
+	if err != nil || len(mv) != 4 { // opening, restock, 2 serentak
+		t.Fatalf("riwayat: %d %v", len(mv), err)
+	}
+	last := mv[len(mv)-1]
+	if last.Reason != "opening" || last.Delta != 5 {
+		t.Fatalf("terlama = opening: %+v", last)
+	}
+	if mv[len(mv)-2].Reason != "adjustment" || mv[len(mv)-2].Note != "restock" || mv[len(mv)-2].By == "" {
+		t.Fatalf("catatan dan pelaku harus ikut: %+v", mv[len(mv)-2])
+	}
+}

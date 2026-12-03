@@ -51,6 +51,13 @@ type Store interface {
 	// StockLevels = SUM(stock_movements) per produk untuk cabang.
 	StockLevels(ctx context.Context, tenantID, branchID string) (map[string]int, error)
 
+	// AdjustStock menambah/mengurangi stok cabang secara manual (delta <> 0) dan
+	// mencatat alasan serta pelakunya. Saldo tidak boleh jadi negatif (ErrInvalid).
+	// ErrNotFound bila produk bukan milik tenant. Mengembalikan saldo baru.
+	AdjustStock(ctx context.Context, sc Scope, productID string, delta int, note string) (balance int, err error)
+	// StockMovements: riwayat stok cabang, terbaru dulu. productID kosong = semua produk.
+	StockMovements(ctx context.Context, sc Scope, productID string, limit int) ([]domain.StockMovement, error)
+
 	// Operasi sinkron. Idempoten per opID: pemanggilan ulang mengembalikan dup=true tanpa efek.
 	ApplySale(ctx context.Context, sc Scope, opID string, s domain.Sale) (dup bool, err error)
 	ApplyShiftOpen(ctx context.Context, sc Scope, opID string, s domain.ShiftOpen) (dup bool, err error)

@@ -242,6 +242,62 @@ func (s *Server) stock(w http.ResponseWriter, r *http.Request, c auth.Claims) {
 	writeJSON(w, 200, map[string]any{"branch_id": c.Branch, "levels": lv})
 }
 
+type adjustStockReq struct {
+	ProductID string `json:"product_id"`
+	Delta     int    `json:"delta"`
+	Note      string `json:"note"`
+}
+
+// adjustStock: penyesuaian stok manual (koreksi hitung, rusak, hilang, dst).
+func (s *Server) adjustStock(w http.ResponseWriter, r *http.Request, c auth.Claims) {
+	if !domain.Role(c.Role).CanManageCatalog() {
+		writeErr(w, 403, "forbidden", "hanya owner/manajer yang boleh menyesuaikan stok")
+		return
+	}
+	var in adjustStockReq
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Note = strings.TrimSpace(in.Note)
+	if in.Delta == 0 || in.Delta > 1_000_000 || in.Delta < -1_000_000 {
+		writeErr(w, 422, "invalid", "jumlah penyesuaian tidak boleh nol dan masuk akal")
+		return
+	}
+	if in.Note == "" || len(in.Note) > 200 {
+		writeErr(w, 422, "invalid", "alasan wajib diisi (maksimal 200 karakter)")
+		return
+	}
+	bal, err := s.Store.AdjustStock(r.Context(), scopeOf(c), in.ProductID, in.Delta, in.Note)
+	if err != nil {
+		s.storeErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"product_id": in.ProductID, "balance": bal})
+}
+
+// stockMovements: riwayat stok cabang, terbaru dulu.
+func (s *Server) stockMovements(w http.ResponseWriter, r *http.Request, c auth.Claims) {
+	if !domain.Role(c.Role).CanManageCatalog() {
+		writeErr(w, 403, "forbidden", "hanya owner/manajer yang boleh melihat riwayat stok")
+		return
+	}
+	limit := 100
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			writeErr(w, 422, "invalid", "limit harus 1..500")
+			return
+		}
+		limit = n
+	}
+	items, err := s.Store.StockMovements(r.Context(), scopeOf(c), r.URL.Query().Get("product_id"), limit)
+	if err != nil {
+		s.storeErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
 // ---------- sinkronisasi ----------
 
 type syncOp struct {

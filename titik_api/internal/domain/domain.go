@@ -117,6 +117,18 @@ func (s Sale) Change() int64 {
 	return s.Paid - s.Total()
 }
 
+// StockMovement: satu baris riwayat stok sebuah cabang. Delta positif menambah.
+type StockMovement struct {
+	ID        string    `json:"id"`
+	ProductID string    `json:"product_id"`
+	Delta     int       `json:"delta"`
+	Reason    string    `json:"reason"` // opening|sale|return|void|adjustment
+	RefID     string    `json:"ref_id,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	By        string    `json:"by,omitempty"` // nama pelaku (penyesuaian manual)
+	CreatedAt time.Time `json:"created_at"`
+}
+
 var ErrInvalid = errors.New("invalid")
 
 func invalid(format string, a ...any) error {

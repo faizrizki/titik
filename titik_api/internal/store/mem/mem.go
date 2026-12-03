@@ -4,7 +4,9 @@ package mem
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +40,20 @@ type Store struct {
 	retAt    map[string]time.Time      // id retur -> waktu
 	retOrder map[string][]string       // txn -> id retur berurutan
 	returned map[string]map[string]int // txn -> produk -> qty teretur
+	moves    []move                    // riwayat stok, urut waktu
+}
+
+type move struct {
+	tenant, branch, by string
+	domain.StockMovement
+}
+
+// addMove mencatat riwayat stok. Pemanggil memegang s.mu.
+func (s *Store) addMove(tenant, branch, by, pid string, delta int, reason, ref, note string) {
+	s.moves = append(s.moves, move{tenant: tenant, branch: branch, by: by, StockMovement: domain.StockMovement{
+		ID: strconv.Itoa(len(s.moves) + 1), ProductID: pid, Delta: delta, Reason: reason,
+		RefID: ref, Note: note, CreatedAt: time.Now().UTC(),
+	}})
 }
 
 type refreshTok struct {
@@ -193,6 +209,7 @@ func (s *Store) CreateProduct(_ context.Context, sc store.Scope, p domain.Produc
 	s.products[p.ID] = &prod{Product: p, TenantID: sc.TenantID}
 	if initial != 0 {
 		s.stock[key(sc.TenantID, sc.BranchID, p.ID)] += initial
+		s.addMove(sc.TenantID, sc.BranchID, sc.UserID, p.ID, initial, "opening", "", "")
 	}
 	return p, nil
 }
@@ -291,6 +308,7 @@ func (s *Store) ApplySale(_ context.Context, sc store.Scope, opID string, sale d
 	s.order = append(s.order, sale.ID)
 	for _, l := range sale.Lines {
 		s.stock[key(sc.TenantID, sc.BranchID, l.ProductID)] -= l.Qty
+		s.addMove(sc.TenantID, sc.BranchID, sc.UserID, l.ProductID, -l.Qty, "sale", sale.ID, "")
 	}
 	return false, nil
 }
@@ -416,6 +434,11 @@ func (s *Store) CreateReturn(_ context.Context, sc store.Scope, txnID, retID str
 	}
 	for _, it := range r.Items {
 		s.stock[key(sc.TenantID, t.BranchID, it.ProductID)] += it.Qty
+		reason := "return"
+		if r.Kind == domain.ReturnVoid {
+			reason = "void"
+		}
+		s.addMove(sc.TenantID, t.BranchID, sc.UserID, it.ProductID, it.Qty, reason, r.ID, "")
 		s.returned[txnID][it.ProductID] += it.Qty
 	}
 	s.returns[r.ID] = r
@@ -457,4 +480,41 @@ func (s *Store) Seed() (tenantID, branchID string, err error) {
 		}
 	}
 	return tenantID, branchID, nil
+}
+
+func (s *Store) AdjustStock(_ context.Context, sc store.Scope, productID string, delta int, note string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.products[productID]
+	if !ok || p.TenantID != sc.TenantID {
+		return 0, store.ErrNotFound
+	}
+	k := key(sc.TenantID, sc.BranchID, productID)
+	if s.stock[k]+delta < 0 {
+		return 0, fmt.Errorf("%w: stok tidak boleh negatif (sekarang %d)", domain.ErrInvalid, s.stock[k])
+	}
+	s.stock[k] += delta
+	s.addMove(sc.TenantID, sc.BranchID, sc.UserID, productID, delta, "adjustment", "", note)
+	s.Audit = append(s.Audit, "stock.adjust")
+	return s.stock[k], nil
+}
+
+func (s *Store) StockMovements(_ context.Context, sc store.Scope, productID string, limit int) ([]domain.StockMovement, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []domain.StockMovement{}
+	for i := len(s.moves) - 1; i >= 0 && len(out) < limit; i-- {
+		m := s.moves[i]
+		if m.tenant != sc.TenantID || m.branch != sc.BranchID || (productID != "" && m.ProductID != productID) {
+			continue
+		}
+		sm := m.StockMovement
+		for _, u := range s.users {
+			if u.ID == m.by && m.Reason == "adjustment" {
+				sm.By = u.Name
+			}
+		}
+		out = append(out, sm)
+	}
+	return out, nil
 }

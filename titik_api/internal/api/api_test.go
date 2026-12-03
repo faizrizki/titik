@@ -428,3 +428,54 @@ func TestTransactionDeltaTenantIsolation(t *testing.T) {
 }
 
 func itoa(f float64) string { return strconv.FormatInt(int64(f), 10) }
+
+func TestStockAdjustmentAndMovements(t *testing.T) {
+	e := setup(t)
+	cashier := e.login("sari@kopisudut.id")
+	mgr := e.login("dimas@kopisudut.id")
+	pid, price := e.firstProduct(cashier)
+	level := func() float64 {
+		_, out := e.do("GET", "/v1/stock", cashier, nil)
+		return out["levels"].(map[string]any)[pid].(float64)
+	}
+	start := level()
+
+	adj := map[string]any{"product_id": pid, "delta": -3, "note": "rusak"}
+	if code, _ := e.do("POST", "/v1/stock/adjustments", cashier, adj); code != 403 {
+		t.Fatalf("kasir tidak boleh menyesuaikan stok: %d", code)
+	}
+	if code, _ := e.do("GET", "/v1/stock/movements", cashier, nil); code != 403 {
+		t.Fatalf("kasir tidak boleh melihat riwayat: %d", code)
+	}
+	code, out := e.do("POST", "/v1/stock/adjustments", mgr, adj)
+	if code != 200 || out["balance"].(float64) != start-3 || level() != start-3 {
+		t.Fatalf("penyesuaian: %d %v", code, out)
+	}
+	for _, bad := range []map[string]any{
+		{"product_id": pid, "delta": 0, "note": "x"},
+		{"product_id": pid, "delta": 5, "note": " "},
+		{"product_id": pid, "delta": -100000, "note": "habis"}, // saldo negatif
+	} {
+		if code, _ := e.do("POST", "/v1/stock/adjustments", mgr, bad); code != 422 {
+			t.Fatalf("harus 422 untuk %v, dapat %d", bad, code)
+		}
+	}
+	if code, _ := e.do("POST", "/v1/stock/adjustments", mgr,
+		map[string]any{"product_id": domain.NewUUID(), "delta": 1, "note": "x"}); code != 404 {
+		t.Fatalf("produk asing harus 404: %d", code)
+	}
+
+	e.pushSale(cashier, pid, price, 1)
+	code, out = e.do("GET", "/v1/stock/movements?product_id="+pid, mgr, nil)
+	items := out["items"].([]any)
+	if code != 200 || len(items) < 2 {
+		t.Fatalf("riwayat: %d %v", code, out)
+	}
+	if first := items[0].(map[string]any); first["reason"] != "sale" || first["delta"].(float64) != -1 {
+		t.Fatalf("terbaru dulu: %v", first)
+	}
+	a := items[1].(map[string]any)
+	if a["reason"] != "adjustment" || a["note"] != "rusak" || a["by"] != "Dimas Prakoso" {
+		t.Fatalf("catatan penyesuaian: %v", a)
+	}
+}
