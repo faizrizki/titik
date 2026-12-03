@@ -18,6 +18,15 @@ Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jar
 
 Web admin belum dibuat. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
 
+## Tampilan
+
+<p>
+  <img src="docs/screenshots/login.png" width="200" alt="Login dengan pilihan peran demo">
+  <img src="docs/screenshots/katalog.png" width="200" alt="Katalog produk">
+  <img src="docs/screenshots/profil.png" width="200" alt="Profil dan menu manajemen">
+  <img src="docs/screenshots/ringkasan-owner.png" width="200" alt="Ringkasan penjualan 7 hari (owner)">
+</p>
+
 ## Yang menarik secara teknis
 
 - **Offline-first.** Setiap aksi (buka shift, bayar, tutup shift) ditulis ke antrean *outbox* lokal
