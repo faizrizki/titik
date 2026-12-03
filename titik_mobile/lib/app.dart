@@ -69,8 +69,26 @@ class TitikApp extends StatelessWidget {
           Routes.admin => const AdminScreen(),
           _ => const SplashScreen(),
         };
-        return MaterialPageRoute(builder: (_) => page, settings: settings);
+        // Layar kasir dirancang untuk HP: di layar lebar (web/desktop) dipusatkan
+        // dengan lebar terbatas. Admin memang untuk layar lebar, jadi dibiarkan.
+        final shown = settings.name == Routes.admin ? page : _PhoneWidth(page);
+        return MaterialPageRoute(builder: (_) => shown, settings: settings);
       },
     );
   }
+}
+
+/// Membatasi lebar layar kasir agar tidak melebar di web/desktop.
+class _PhoneWidth extends StatelessWidget {
+  const _PhoneWidth(this.child);
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: TK.bg,
+        child: Center(
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640), child: child),
+        ),
+      );
 }
