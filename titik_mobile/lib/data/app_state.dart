@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
@@ -82,6 +83,10 @@ class AppState extends ChangeNotifier {
   /// terbaca) atau keluar, supaya data usaha lain tidak bercampur saat login.
   String? _dataTenant;
   int _orderSeq = 0;
+
+  /// Kode acak perangkat ini (3 karakter) agar nomor TRX tidak bentrok antar perangkat
+  /// yang menjual offline secara bersamaan. Dibuat sekali dan disimpan di database lokal.
+  String _deviceCode = '';
   int _outboxSeq = 0;
   DateTime? lastSyncAt;
   bool loaded = false;
@@ -137,6 +142,8 @@ class AppState extends ChangeNotifier {
       } else if (id == 'seq') {
         _orderSeq = (m['order'] as num).toInt();
         _outboxSeq = (m['outbox'] as num).toInt();
+      } else if (id == 'device') {
+        _deviceCode = (m['value'] as String?) ?? '';
       } else if (id == 'lastSync') {
         lastSyncAt = DateTime.fromMillisecondsSinceEpoch((m['at'] as num).toInt());
       } else if (id.startsWith('cursor:')) {
@@ -249,6 +256,7 @@ class AppState extends ChangeNotifier {
     cursors.clear();
     _dataTenant = null;
     _orderSeq = 0;
+    _deviceCode = '';
     _outboxSeq = 0;
     _demoSeeded = false;
     lastSyncAt = null;
@@ -538,9 +546,10 @@ class AppState extends ChangeNotifier {
           discount: lineDiscounts[e.key] ?? const Discount.none(),
         )
     ];
+    final hadDevice = _deviceCode.isNotEmpty;
     final txn = Txn(
       uuid: id,
-      id: 'TRX-${(_orderSeq + 1).toString().padLeft(4, '0')}',
+      id: _nextNumber(),
       time: now(),
       method: method,
       lines: lines,
@@ -567,6 +576,7 @@ class AppState extends ChangeNotifier {
         )
     ];
     _orderSeq++;
+    final newDevice = !hadDevice && _deviceCode.isNotEmpty;
     final ob = _newOutbox('order', id, txn.toApiJson());
     try {
       await store.apply([
@@ -574,8 +584,10 @@ class AppState extends ChangeNotifier {
         for (final m in mv) Op.put(T.movements, m.uuid, m.toJson()),
         Op.put(T.outbox, ob.seq.toString(), ob.toJson()),
         _seqOp,
+        if (newDevice) Op.put(T.meta, 'device', {'id': 'device', 'value': _deviceCode}),
       ]);
     } catch (_) {
+      if (newDevice) _deviceCode = '';
       _orderSeq--;
       _outboxSeq--;
       rethrow;
@@ -960,6 +972,20 @@ class AppState extends ChangeNotifier {
 
   /// Owner/manajer menarik transaksi semua kasir dari server untuk dasbor.
   bool get canReadAllSales => role == 'manager' || role == 'owner';
+
+  /// Nomor tampil transaksi berikutnya. Mode demo (satu perangkat): TRX-0042. Terhubung
+  /// server: TRX-K7Q-0042, dengan kode perangkat agar tidak kembar lintas perangkat.
+  String _nextNumber() {
+    final n = (_orderSeq + 1).toString().padLeft(4, '0');
+    if (demoMode) return 'TRX-$n';
+    if (_deviceCode.isEmpty) {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // tanpa I, O, 0, 1
+      final r = Random.secure();
+      _deviceCode = String.fromCharCodes(
+          List.generate(3, (_) => alphabet.codeUnitAt(r.nextInt(alphabet.length))));
+    }
+    return 'TRX-$_deviceCode-$n';
+  }
 
   /// Menerapkan transaksi dari server (perangkat lain atau milik sendiri). Idempoten
   /// per uuid. Transaksi lokal yang belum tersinkron tidak disentuh; yang sudah ada

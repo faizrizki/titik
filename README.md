@@ -124,7 +124,7 @@ bila aplikasi dibangun dengan `API_BASE_URL` dan API berjalan.
 - [ ] Web admin: tim dan akses (butuh server)
 - [ ] QRIS (Midtrans/Xendit)
 - [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas)
-- [ ] Nomor transaksi unik lintas perangkat
+- [x] Nomor transaksi unik lintas perangkat (TRX-K7Q-0042: kode perangkat + urutan; demo tetap TRX-0042)
 
 ## Lisensi
 
