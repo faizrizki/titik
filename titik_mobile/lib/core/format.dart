@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+
 /// Uang disimpan sebagai integer rupiah. Tidak pernah double.
 String rupiah(int v) {
   final neg = v < 0;
@@ -12,6 +14,23 @@ String rupiah(int v) {
 
 int parseRupiah(String s) =>
     int.tryParse(s.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+
+/// Angka dengan pemisah ribuan titik, tanpa "Rp": 14000 -> "14.000".
+String groupThousands(int v) => rupiah(v).replaceFirst('Rp', '');
+
+/// Memformat isi kolom uang saat diketik: hanya angka, dikelompokkan per tiga digit.
+class ThousandsFormatter extends TextInputFormatter {
+  const ThousandsFormatter();
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) return const TextEditingValue();
+    final text = groupThousands(int.parse(digits));
+    return TextEditingValue(
+        text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+}
 
 String hhmm(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}.${t.minute.toString().padLeft(2, '0')}';

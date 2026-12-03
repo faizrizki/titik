@@ -399,7 +399,8 @@ class _ProductDialogState extends State<ProductDialog> {
   late final _name = TextEditingController(text: widget.product?.name ?? '');
   late final _sku = TextEditingController(text: widget.product?.sku ?? '');
   late final _price = TextEditingController(
-      text: widget.product == null ? '' : '${widget.product!.price}');
+      text:
+          widget.product == null ? '' : groupThousands(widget.product!.price));
   final _stock = TextEditingController(text: '0');
   late final _catText =
       TextEditingController(text: widget.product?.category ?? '');
@@ -570,7 +571,7 @@ class _ProductDialogState extends State<ProductDialog> {
                     controller: _price,
                     prefix: 'Rp',
                     keyboard: TextInputType.number,
-                    digitsOnly: true),
+                    thousands: true),
                 if (!_editing) ...[
                   gap12,
                   TkField(

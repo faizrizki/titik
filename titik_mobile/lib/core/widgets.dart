@@ -216,6 +216,7 @@ class TkField extends StatelessWidget {
       this.suffix,
       this.keyboard,
       this.digitsOnly = false,
+      this.thousands = false,
       this.onChanged,
       this.maxLines = 1});
   final String label;
@@ -226,6 +227,7 @@ class TkField extends StatelessWidget {
   final Widget? suffix;
   final TextInputType? keyboard;
   final bool digitsOnly;
+  final bool thousands;
   final ValueChanged<String>? onChanged;
   final int maxLines;
 
@@ -248,8 +250,11 @@ class TkField extends StatelessWidget {
           keyboardType: keyboard,
           maxLines: maxLines,
           onChanged: onChanged,
-          inputFormatters:
-              digitsOnly ? [FilteringTextInputFormatter.digitsOnly] : null,
+          inputFormatters: thousands
+              ? const [ThousandsFormatter()]
+              : digitsOnly
+                  ? [FilteringTextInputFormatter.digitsOnly]
+                  : null,
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
           decoration: InputDecoration(
             hintText: hint,
