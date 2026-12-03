@@ -83,6 +83,32 @@ cd titik_mobile && flutter test test/e2e_titik_api_test.dart --dart-define=E2E_A
 CI (GitHub Actions) menjalankan semuanya: `go vet`, `go test -race` dengan PostgreSQL 16, lint OpenAPI,
 build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terhadap API sungguhan.
 
+## Kesesuaian dengan PRD
+
+Proyek ini dibangun dari PRD "POS UMKM (Web + Mobile)". Ringkasnya:
+
+| Area | Status | Catatan |
+|---|---|---|
+| Kasir: katalog, keranjang, diskon, pajak, tunai | Selesai | Jalan offline penuh |
+| Shift, void, retur (PIN manajer) | Selesai | Retur dihitung server, rumus sama dengan aplikasi |
+| Sinkronisasi offline-first | Selesai | Outbox + operasi idempoten |
+| Admin: dasbor, produk, transaksi, CSV | Selesai | Dasbor membaca transaksi semua perangkat bila terhubung ke server |
+| Peran dan isolasi tenant | Selesai | Kasir, manajer, owner; `tenant_id` dari token |
+| Autentikasi aman | Selesai | JWT pendek, refresh token berputar, pembatas login |
+| QRIS | Simulasi | Pembayaran nyata butuh akun merchant dan server publik |
+| Tim dan hak akses, audit log (layar), ekspor PDF | Belum | Audit log sudah dicatat di server, belum ada layarnya |
+| Penyesuaian stok dan riwayat pergerakan | Berikutnya | Lihat peta jalan |
+
+**Web admin memakai Flutter, bukan Next.js.** PRD membayangkan web dan mobile terpisah. Di sini
+keduanya satu basis kode Flutter: layar admin yang sama tampil sebagai menu samping di desktop dan
+menu bawah di HP. Alasannya: satu set logika (uang, sinkronisasi, peran) yang diuji sekali, dan demo
+web publik jalan tanpa server. Konsekuensinya, SEO dan SSR tidak tersedia, yang memang tidak
+dibutuhkan untuk aplikasi kasir di balik login.
+
+**Demo vs server.** Demo publik berjalan sepenuhnya di perangkat (satu perangkat, data fiktif).
+Fitur lintas perangkat, seperti dasbor manajer yang menggabungkan penjualan semua kasir, hanya aktif
+bila aplikasi dibangun dengan `API_BASE_URL` dan API berjalan.
+
 ## Peta jalan
 
 - [x] Aplikasi kasir offline-first, sinkronisasi, shift, void/retur
@@ -93,9 +119,12 @@ build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terh
 - [ ] API yang di-host publik (layanan gratis tanpa kartu belum ditemukan; lihat [DEPLOY.md](titik_api/DEPLOY.md))
 - [x] Web admin: dasbor penjualan dan kelola produk (di aplikasi yang sama, jalan di demo offline)
 - [x] Web admin: transaksi dengan filter dan ekspor CSV
+- [x] Dasbor owner/manajer membaca transaksi semua perangkat lewat server (`GET /v1/transactions?since_rev=`)
+- [ ] Penyesuaian stok, riwayat pergerakan, peringatan stok rendah
 - [ ] Web admin: tim dan akses (butuh server)
 - [ ] QRIS (Midtrans/Xendit)
-- [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas), nomor transaksi unik lintas perangkat
+- [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas)
+- [ ] Nomor transaksi unik lintas perangkat
 
 ## Lisensi
 
