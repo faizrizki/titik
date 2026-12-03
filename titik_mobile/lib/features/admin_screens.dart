@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/csv.dart';
+import '../core/file_download.dart';
 import '../core/format.dart';
 import '../core/report.dart';
 import '../core/theme.dart';
@@ -23,7 +26,9 @@ class _AdminScreenState extends State<AdminScreen> {
   static const _items = [
     (Icons.dashboard_outlined, Icons.dashboard_rounded, 'Dasbor'),
     (Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Produk'),
+    (Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'Transaksi'),
   ];
+  final _sel = RangeSel();
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +41,11 @@ class _AdminScreenState extends State<AdminScreen> {
       );
     }
     final wide = MediaQuery.sizeOf(context).width >= _wide;
-    final body = _tab == 0 ? const AdminDashboard() : const AdminProducts();
+    final body = switch (_tab) {
+      0 => AdminDashboard(sel: _sel),
+      1 => const AdminProducts(),
+      _ => AdminTransactions(sel: _sel),
+    };
     return Scaffold(
       backgroundColor: TK.bg,
       appBar: AppBar(
@@ -96,55 +105,29 @@ class _Page extends StatelessWidget {
 
 // ===================== Dasbor =====================
 
-enum _Range { today, week, month, custom }
+enum AdminRange { today, week, month, custom }
 
-class AdminDashboard extends StatefulWidget {
-  const AdminDashboard({super.key});
-  @override
-  State<AdminDashboard> createState() => _AdminDashboardState();
-}
-
-class _AdminDashboardState extends State<AdminDashboard> {
-  _Range _range = _Range.week;
-  DateTimeRange? _custom;
-
-  static const _labels = {
-    _Range.today: 'Hari ini',
-    _Range.week: '7 hari',
-    _Range.month: '30 hari',
-    _Range.custom: 'Pilih tanggal',
-  };
-
-  Future<void> _pick() async {
-    final now = AppState.I.now();
-    final d = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(now.year - 2),
-      lastDate: now,
-      initialDateRange: _custom,
-    );
-    if (d != null) {
-      setState(() {
-        _custom = d;
-        _range = _Range.custom;
-      });
-    }
-  }
+/// Rentang tanggal yang dipakai bersama Dasbor dan Transaksi.
+class RangeSel {
+  RangeSel({this.range = AdminRange.week, this.custom});
+  AdminRange range;
+  DateTimeRange? custom;
 
   /// [from, to): `to` eksklusif, jadi hari terakhir ikut dihitung penuh.
-  (DateTime, DateTime) _bounds(DateTime now) {
+  (DateTime, DateTime) bounds(DateTime now) {
     final today = startOfDay(now);
     DateTime back(int n) => DateTime(today.year, today.month, today.day - n);
     final tomorrow = back(-1);
-    switch (_range) {
-      case _Range.today:
+    switch (range) {
+      case AdminRange.today:
         return (today, tomorrow);
-      case _Range.week:
+      case AdminRange.week:
         return (back(6), tomorrow);
-      case _Range.month:
+      case AdminRange.month:
         return (back(29), tomorrow);
-      case _Range.custom:
-        final c = _custom!;
+      case AdminRange.custom:
+        final c = custom;
+        if (c == null) return (back(6), tomorrow);
         final end = startOfDay(c.end);
         return (
           startOfDay(c.start),
@@ -152,14 +135,74 @@ class _AdminDashboardState extends State<AdminDashboard> {
         );
     }
   }
+}
 
+class _RangeChips extends StatelessWidget {
+  const _RangeChips(this.sel, {required this.onChanged});
+  final RangeSel sel;
+  final VoidCallback onChanged;
+
+  static const _labels = {
+    AdminRange.today: 'Hari ini',
+    AdminRange.week: '7 hari',
+    AdminRange.month: '30 hari',
+    AdminRange.custom: 'Pilih tanggal',
+  };
+
+  Future<void> _pick(BuildContext context) async {
+    final now = AppState.I.now();
+    final d = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+      initialDateRange: sel.custom,
+    );
+    if (d != null) {
+      sel
+        ..custom = d
+        ..range = AdminRange.custom;
+      onChanged();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final e in _labels.entries)
+          ChoiceChip(
+            label: Text(e.key == AdminRange.custom &&
+                    sel.custom != null &&
+                    sel.range == e.key
+                ? '${tanggal(sel.custom!.start)} – ${tanggal(sel.custom!.end)}'
+                : e.value),
+            selected: sel.range == e.key,
+            onSelected: (_) {
+              if (e.key == AdminRange.custom) {
+                _pick(context);
+              } else {
+                sel.range = e.key;
+                onChanged();
+              }
+            },
+          ),
+      ]);
+}
+
+class AdminDashboard extends StatefulWidget {
+  const AdminDashboard({super.key, required this.sel});
+  final RangeSel sel;
+  @override
+  State<AdminDashboard> createState() => _AdminDashboardState();
+}
+
+class _AdminDashboardState extends State<AdminDashboard> {
   @override
   Widget build(BuildContext context) {
     final s = AppState.I;
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) {
-        final (from, to) = _bounds(s.now());
+        final (from, to) = widget.sel.bounds(s.now());
         final r = buildSalesReport(s.txns, s.refunds, from: from, to: to);
         final last = to.subtract(const Duration(days: 1));
         final multi = r.daily.length > 1;
@@ -193,20 +236,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
           return _Page(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final e in _labels.entries)
-                  ChoiceChip(
-                    label: Text(e.key == _Range.custom &&
-                            _custom != null &&
-                            _range == e.key
-                        ? '${tanggal(_custom!.start)} – ${tanggal(_custom!.end)}'
-                        : e.value),
-                    selected: _range == e.key,
-                    onSelected: (_) => e.key == _Range.custom
-                        ? _pick()
-                        : setState(() => _range = e.key),
-                  ),
-              ]),
+              _RangeChips(widget.sel, onChanged: () => setState(() {})),
               gap8,
               Text(
                   multi
@@ -540,6 +570,255 @@ class _ProductDialogState extends State<ProductDialog> {
             style: FilledButton.styleFrom(backgroundColor: TK.g),
             child: Text(_busy ? 'Menyimpan…' : 'Simpan')),
       ],
+    );
+  }
+}
+
+// ===================== Transaksi =====================
+
+class AdminTransactions extends StatefulWidget {
+  const AdminTransactions({super.key, required this.sel});
+  final RangeSel sel;
+  @override
+  State<AdminTransactions> createState() => _AdminTransactionsState();
+}
+
+class _AdminTransactionsState extends State<AdminTransactions> {
+  PayMethod? _method;
+  TxnStatus? _status;
+  String _q = '';
+  static const _maxRows = 200;
+
+  List<Txn> _filtered(AppState s) {
+    final (from, to) = widget.sel.bounds(s.now());
+    final q = _q.trim().toLowerCase();
+    final l = [
+      for (final t in s.txns)
+        if (!t.time.isBefore(from) &&
+            t.time.isBefore(to) &&
+            (_method == null || t.method == _method) &&
+            (_status == null || t.status == _status) &&
+            (q.isEmpty ||
+                t.id.toLowerCase().contains(q) ||
+                t.cashierName.toLowerCase().contains(q) ||
+                t.lines.any((x) => x.name.toLowerCase().contains(q))))
+          t
+    ]..sort((a, b) => b.time.compareTo(a.time));
+    return l;
+  }
+
+  String _stamp(DateTime d) =>
+      '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _export(List<Txn> list) async {
+    final (from, to) = widget.sel.bounds(AppState.I.now());
+    final last = to.subtract(const Duration(days: 1));
+    final name = 'transaksi_${_stamp(from)}-${_stamp(last)}.csv';
+    final csv = transactionsCsv(list.reversed); // urut waktu naik
+    final ok = await downloadTextFile(name, csv);
+    if (!mounted) return;
+    if (ok) {
+      toast(context, '${list.length} transaksi diunduh ($name)');
+    } else {
+      await Clipboard.setData(ClipboardData(text: csv));
+      if (mounted) {
+        toast(context, 'CSV ${list.length} transaksi disalin ke clipboard');
+      }
+    }
+  }
+
+  Widget _filterRow<T>(String label, T? value, List<(T?, String)> opts,
+          ValueChanged<T?> on) =>
+      Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(label, style: const TextStyle(color: TK.mut, fontSize: 13)),
+            for (final o in opts)
+              ChoiceChip(
+                  label: Text(o.$2),
+                  selected: value == o.$1,
+                  onSelected: (_) => on(o.$1)),
+          ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppState.I;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) {
+        final list = _filtered(s);
+        final shown = list.take(_maxRows).toList();
+        final sum = list
+            .where((t) => t.status != TxnStatus.voided)
+            .fold<int>(0, (a, t) => a + t.total);
+        return _Page(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _RangeChips(widget.sel, onChanged: () => setState(() {})),
+            gap12,
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Cari nomor, kasir, atau produk',
+                    prefixIcon: const Icon(Icons.search),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: TK.line)),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: TK.line)),
+                  ),
+                  onChanged: (v) => setState(() => _q = v),
+                ),
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 150,
+                child: TkButton('Ekspor CSV',
+                    icon: Icons.download_rounded,
+                    small: true,
+                    onPressed: list.isEmpty ? null : () => _export(list)),
+              ),
+            ]),
+            gap12,
+            _filterRow<PayMethod>(
+                'Metode',
+                _method,
+                const [
+                  (null, 'Semua'),
+                  (PayMethod.cash, 'Tunai'),
+                  (PayMethod.qris, 'QRIS'),
+                ],
+                (v) => setState(() => _method = v)),
+            gap8,
+            _filterRow<TxnStatus>(
+                'Status',
+                _status,
+                const [
+                  (null, 'Semua'),
+                  (TxnStatus.paid, 'Lunas'),
+                  (TxnStatus.returned, 'Retur'),
+                  (TxnStatus.voided, 'Void'),
+                ],
+                (v) => setState(() => _status = v)),
+            gap12,
+            Text(
+                '${list.length} transaksi · ${rupiah(sum)} (tanpa yang di-void)',
+                style: const TextStyle(color: TK.mut, fontSize: 13)),
+            gap8,
+            if (list.isEmpty)
+              const TkCard(
+                  child: Text('Tidak ada transaksi pada filter ini.',
+                      style: TextStyle(color: TK.mut)))
+            else
+              TkCard(
+                padding: EdgeInsets.zero,
+                child: Column(children: [
+                  for (var i = 0; i < shown.length; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    _TxnRow(shown[i], onTap: () => _detail(shown[i])),
+                  ],
+                ]),
+              ),
+            if (list.length > shown.length) ...[
+              gap8,
+              Text(
+                  'Menampilkan $_maxRows terbaru. Ekspor CSV memuat semua ${list.length}.',
+                  style: const TextStyle(fontSize: 12, color: TK.mut)),
+            ],
+          ]),
+        );
+      },
+    );
+  }
+
+  Future<void> _detail(Txn t) => showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          backgroundColor: TK.bg,
+          title: Text(t.id),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                InfoRow('Waktu', '${tanggal(t.time)} ${hhmm(t.time)}'),
+                InfoRow('Kasir', t.cashierName.isEmpty ? '-' : t.cashierName),
+                InfoRow(
+                    'Metode', t.method == PayMethod.cash ? 'Tunai' : 'QRIS'),
+                InfoRow('Status', txnStatusLabel(t.status)),
+                const Divider(),
+                for (final l in t.lines)
+                  InfoRow('${l.qty} × ${l.name}', rupiah(l.total)),
+                const Divider(),
+                InfoRow('Subtotal', rupiah(t.totals.subtotal)),
+                if (t.totals.itemDiscount + t.totals.txnDiscount > 0)
+                  InfoRow('Diskon',
+                      '−${rupiah(t.totals.itemDiscount + t.totals.txnDiscount)}'),
+                if (t.totals.tax > 0) InfoRow('Pajak', rupiah(t.totals.tax)),
+                InfoRow('Total', rupiah(t.total)),
+                if (t.refunded > 0)
+                  InfoRow('Dikembalikan', '−${rupiah(t.refunded)}',
+                      color: TK.bad),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c), child: const Text('Tutup'))
+          ],
+        ),
+      );
+}
+
+class _TxnRow extends StatelessWidget {
+  const _TxnRow(this.t, {required this.onTap});
+  final Txn t;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final (tone, label) = switch (t.status) {
+      TxnStatus.paid => (Tone.ok, 'Lunas'),
+      TxnStatus.returned => (Tone.warn, 'Retur'),
+      TxnStatus.voided => (Tone.bad, 'Void'),
+    };
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(children: [
+          Expanded(
+            flex: 4,
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(t.id, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(
+                  '${tanggal(t.time)} ${hhmm(t.time)}${t.cashierName.isEmpty ? '' : ' · ${t.cashierName}'}',
+                  style: const TextStyle(fontSize: 12, color: TK.mut)),
+            ]),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(t.method == PayMethod.cash ? 'Tunai' : 'QRIS',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: TK.mut)),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(rupiah(t.total),
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 10),
+          TkBadge(label, tone: tone),
+        ]),
+      ),
     );
   }
 }

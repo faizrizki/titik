@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:titik_mobile/data/app_state.dart';
 import 'package:titik_mobile/data/backend.dart';
@@ -46,7 +47,9 @@ void main() {
       expect(b.state.stock[p.id], 20);
     });
 
-    test('ubah harga dan nama tersinkron; transaksi lama tetap pakai harga lama', () async {
+    test(
+        'ubah harga dan nama tersinkron; transaksi lama tetap pakai harga lama',
+        () async {
       final a = await _rigAs('owner@kopisudut.id');
       await a.openShift();
       final b = await Rig.create(server: a.server);
@@ -61,7 +64,8 @@ void main() {
       expect(before.total, 15000); // snapshot BR-04
     });
 
-    test('nonaktifkan produk menghilangkannya dari kasir, riwayat tetap utuh', () async {
+    test('nonaktifkan produk menghilangkannya dari kasir, riwayat tetap utuh',
+        () async {
       final a = await _rigAs('dimas@kopisudut.id');
       await a.openShift();
       await a.sell('p5');
@@ -78,27 +82,38 @@ void main() {
     test('SKU kembar ditolak dengan pesan yang jelas', () async {
       final a = await _rigAs('dimas@kopisudut.id');
       await expectLater(
-          a.state.createProduct(sku: 'kop-002', name: 'Lain', categoryId: 'c1', price: 1000),
+          a.state.createProduct(
+              sku: 'kop-002', name: 'Lain', categoryId: 'c1', price: 1000),
           throwsA(isA<SyncException>().having((e) => e.status, 'status', 409)));
     });
 
     test('kasir tidak boleh mengubah katalog', () async {
       final a = await _rigAs('sari@kopisudut.id');
       await expectLater(
-          a.state.createProduct(sku: 'X-1', name: 'X', categoryId: 'c1', price: 1000),
+          a.state.createProduct(
+              sku: 'X-1', name: 'X', categoryId: 'c1', price: 1000),
           throwsA(isA<BusinessRuleException>()));
-      await expectLater(a.state.deactivateProduct('p1'), throwsA(isA<BusinessRuleException>()));
+      await expectLater(a.state.deactivateProduct('p1'),
+          throwsA(isA<BusinessRuleException>()));
       expect(a.state.maybeProduct('p1'), isNotNull);
     });
 
-    test('muat ulang halaman: server simulasi mengikuti katalog lokal hasil edit', () async {
+    test(
+        'muat ulang halaman: server simulasi mengikuti katalog lokal hasil edit',
+        () async {
       final a = await _rigAs('owner@kopisudut.id');
       final p = await a.state.createProduct(
-          sku: 'KOP-011', name: 'Kopi baru', categoryId: 'c1', price: 11000, initialStock: 5);
-      await a.state.updateProduct('p1', name: 'Gula aren', categoryId: 'c1', price: 19000);
+          sku: 'KOP-011',
+          name: 'Kopi baru',
+          categoryId: 'c1',
+          price: 11000,
+          initialStock: 5);
+      await a.state.updateProduct('p1',
+          name: 'Gula aren', categoryId: 'c1', price: 19000);
       await a.state.deactivateProduct('p3');
 
-      final fresh = DemoBackend(); // peramban dimuat ulang: server mulai dari katalog awal
+      final fresh =
+          DemoBackend(); // peramban dimuat ulang: server mulai dari katalog awal
       fresh.registerCatalog(a.state.products);
       final ids = fresh.catalog.map((e) => e.id).toSet();
       expect(ids, contains(p.id));
@@ -130,7 +145,9 @@ void main() {
       expect(find.text('Khusus manajer dan owner'), findsOneWidget);
     });
 
-    testWidgets('desktop: menu samping, dasbor 7 hari dan 30 hari tanpa overflow', (t) async {
+    testWidgets(
+        'desktop: menu samping, dasbor 7 hari dan 30 hari tanpa overflow',
+        (t) async {
       _size(t, 1280, 800);
       final r = await _rigAs('owner@kopisudut.id');
       await seed(r);
@@ -175,7 +192,8 @@ void main() {
       await t.pumpAndSettle();
 
       final fields = find.byType(TextField);
-      await t.enterText(fields.at(1), 'Es kopi susu'); // fields.at(0) = kolom cari
+      await t.enterText(
+          fields.at(1), 'Es kopi susu'); // fields.at(0) = kolom cari
       await t.enterText(fields.at(2), 'KOP-020');
       await t.enterText(fields.at(3), '21000');
       await t.tap(find.text('Simpan'));
@@ -202,6 +220,65 @@ void main() {
       await t.tap(find.text('Simpan'));
       await t.pumpAndSettle();
       expect(find.textContaining('sudah dipakai'), findsOneWidget);
+    });
+
+    testWidgets('transaksi: daftar, filter metode dan status, rincian',
+        (t) async {
+      _size(t, 1280, 800);
+      final r = await _rigAs('owner@kopisudut.id');
+      await seed(r);
+      await t.pumpWidget(host());
+      await t.tap(find.descendant(
+          of: find.byType(NavigationRail), matching: find.text('Transaksi')));
+      await t.pump(const Duration(milliseconds: 50));
+
+      final all = AppState.I.txns.length;
+      expect(find.textContaining('$all transaksi'), findsOneWidget);
+      await t.tap(find.text('Void').first); // filter status
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.textContaining('1 transaksi'), findsOneWidget);
+      expect(find.text('Void'), findsNWidgets(2)); // chip + lencana baris
+
+      await t.tap(find.text('Semua').last); // reset filter status
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tap(find.text('QRIS').first);
+      await t.pump(const Duration(milliseconds: 50));
+      final qris = AppState.I.txns.where((x) => x.method.name == 'qris').length;
+      expect(find.textContaining('$qris transaksi'), findsOneWidget);
+
+      await t.tap(find.textContaining('TRX-').first);
+      await t.pumpAndSettle();
+      expect(find.text('Subtotal'), findsOneWidget);
+      await t.tap(find.text('Tutup'));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('transaksi: ekspor CSV memakai cadangan salin di luar web',
+        (t) async {
+      _size(t, 390, 844);
+      final r = await _rigAs('dimas@kopisudut.id');
+      await seed(r);
+      String? copied;
+      t.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() => t.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      await t.pumpWidget(host());
+      await t.tap(find.descendant(
+          of: find.byType(NavigationBar), matching: find.text('Transaksi')));
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tap(find.text('Ekspor CSV'));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(copied, isNotNull);
+      expect(copied!, startsWith('Nomor,Waktu'));
+      expect(find.textContaining('disalin ke clipboard'), findsOneWidget);
+      expect(t.takeException(), isNull);
     });
   });
 }

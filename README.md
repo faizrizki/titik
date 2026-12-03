@@ -16,7 +16,7 @@ Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jar
 
 **Coba di Android:** unduh APK demo dari [Releases](https://github.com/faizrizki/titik/releases/tag/v1.0.0-demo) (`titik-demo-arm64.apk` untuk HP modern). Berjalan offline, tanpa server. Di layar login ada tombol sekali ketuk untuk peran Kasir, Manajer, dan Owner.
 
-**Web admin** (owner dan manajer): Profil → Admin. Dasbor penjualan dengan rentang tanggal bebas dan kelola produk (tambah, ubah, nonaktifkan). Tata letak menyesuaikan layar: menu samping di desktop, menu bawah di HP. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
+**Web admin** (owner dan manajer): Profil → Admin. Dasbor penjualan dengan rentang tanggal bebas, kelola produk (tambah, ubah, nonaktifkan), dan daftar transaksi dengan filter serta ekspor CSV. Tata letak menyesuaikan layar: menu samping di desktop, menu bawah di HP. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
 
 ## Tampilan
 
@@ -32,6 +32,7 @@ Web admin (desktop):
 <p>
   <img src="docs/screenshots/admin-dasbor.png" width="420" alt="Dasbor admin">
   <img src="docs/screenshots/admin-produk.png" width="420" alt="Kelola produk">
+  <img src="docs/screenshots/admin-transaksi.png" width="420" alt="Transaksi dengan filter dan ekspor CSV">
 </p>
 
 ## Yang menarik secara teknis
@@ -91,7 +92,8 @@ build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terh
 - [x] Ringkasan penjualan per peran (manajer: hari ini, owner: 7 hari)
 - [ ] API yang di-host publik (layanan gratis tanpa kartu belum ditemukan; lihat [DEPLOY.md](titik_api/DEPLOY.md))
 - [x] Web admin: dasbor penjualan dan kelola produk (di aplikasi yang sama, jalan di demo offline)
-- [ ] Web admin: transaksi dengan filter dan ekspor CSV, tim dan akses
+- [x] Web admin: transaksi dengan filter dan ekspor CSV
+- [ ] Web admin: tim dan akses (butuh server)
 - [ ] QRIS (Midtrans/Xendit)
 - [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas), nomor transaksi unik lintas perangkat
 
