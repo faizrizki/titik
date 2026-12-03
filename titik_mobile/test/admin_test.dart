@@ -222,6 +222,30 @@ void main() {
       expect(find.textContaining('sudah dipakai'), findsOneWidget);
     });
 
+    testWidgets(
+        'galat dialog tetap terlihat saat layar pendek (keyboard terbuka)',
+        (t) async {
+      _size(t, 390, 420);
+      await _rigAs('owner@kopisudut.id');
+      await t.pumpWidget(host());
+      await t.tap(find.text('Produk'));
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tap(find.text('Tambah produk'));
+      await t.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await t.enterText(fields.at(1), 'Kembar');
+      await t.enterText(fields.at(2), 'KOP-001');
+      await t.enterText(fields.at(3), '1000');
+      await t.tap(find.text('Simpan'));
+      await t.pumpAndSettle();
+      final msg = find.textContaining('sudah dipakai');
+      expect(msg, findsOneWidget);
+      final r = t.getRect(msg);
+      expect(r.top, greaterThanOrEqualTo(0));
+      expect(r.bottom, lessThanOrEqualTo(420));
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('transaksi: daftar, filter metode dan status, rincian',
         (t) async {
       _size(t, 1280, 800);

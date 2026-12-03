@@ -152,7 +152,7 @@ class ProfileScreen extends StatelessWidget {
             gap12,
             Center(
               child: Text(
-                  'titik versi 1.0.0${AppState.demoMode ? ' · mode demo' : ''} · Data yang belum tersinkron tetap aman',
+                  'titik versi 1.1.0${AppState.demoMode ? ' · mode demo' : ''} · Data yang belum tersinkron tetap aman',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 12, color: TK.mut)),
             ),

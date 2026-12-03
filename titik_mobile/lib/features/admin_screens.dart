@@ -404,10 +404,32 @@ class _ProductDialogState extends State<ProductDialog> {
   late final _catText =
       TextEditingController(text: widget.product?.category ?? '');
   String? _catId;
+  final _scroll = ScrollController();
   String? _error;
   bool _busy = false;
 
   bool get _editing => widget.product != null;
+
+  /// Galat tampil di atas formulir dan digulir ke sana: saat keyboard terbuka
+  /// dialog pendek, jadi pesan di bawah tidak akan terlihat.
+  void _fail(String message) {
+    if (!mounted) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _error = message);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.animateTo(0,
+            duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   List<ProductCategory> get _cats => AppState.I.categories;
 
   @override
@@ -423,7 +445,7 @@ class _ProductDialogState extends State<ProductDialog> {
     final name = _name.text.trim();
     final sku = _sku.text.trim();
     if (name.isEmpty || sku.isEmpty || _price.text.trim().isEmpty) {
-      setState(() => _error = 'Nama, SKU, dan harga wajib diisi.');
+      _fail('Nama, SKU, dan harga wajib diisi.');
       return;
     }
     final price = parseRupiah(_price.text);
@@ -457,9 +479,9 @@ class _ProductDialogState extends State<ProductDialog> {
             context, _editing ? 'Produk diperbarui' : 'Produk ditambahkan');
       }
     } on SyncException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      _fail(e.message);
     } on BusinessRuleException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      _fail(e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -489,9 +511,9 @@ class _ProductDialogState extends State<ProductDialog> {
       await AppState.I.deactivateProduct(widget.product!.id);
       if (mounted) Navigator.pop(context, 'Produk dinonaktifkan');
     } on SyncException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      _fail(e.message);
     } on BusinessRuleException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      _fail(e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -505,10 +527,19 @@ class _ProductDialogState extends State<ProductDialog> {
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
+          controller: _scroll,
           child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_error != null) ...[
+                  Text(_error!,
+                      style: const TextStyle(
+                          color: TK.bad,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600)),
+                  gap12,
+                ],
                 TkField(label: 'Nama produk', controller: _name),
                 gap12,
                 _editing
@@ -547,11 +578,6 @@ class _ProductDialogState extends State<ProductDialog> {
                       controller: _stock,
                       keyboard: TextInputType.number,
                       digitsOnly: true),
-                ],
-                if (_error != null) ...[
-                  gap8,
-                  Text(_error!,
-                      style: const TextStyle(color: TK.bad, fontSize: 12)),
                 ],
               ]),
         ),

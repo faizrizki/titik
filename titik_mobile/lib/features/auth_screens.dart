@@ -100,7 +100,7 @@ class _SplashScreenState extends State<SplashScreen> {
             const Text('Menyiapkan data di perangkat…',
                 style: TextStyle(fontSize: 14, color: Color(0xFFE3F1EA))),
             const SizedBox(height: 8),
-            const Text('Versi 1.0.0',
+            const Text('Versi 1.1.0',
                 style: TextStyle(fontSize: 13, color: Color(0xFF9CC7B6))),
           ]),
         ),
