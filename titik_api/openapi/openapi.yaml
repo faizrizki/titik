@@ -424,7 +424,7 @@ components:
         number: { type: string, example: TRX-0187 }
         method: { type: string, enum: [cash, qris] }
         discount: { type: integer, format: int64, minimum: 0, description: "total semua diskon (item + transaksi)" }
-        tax: { type: integer, format: int64, minimum: 0, default: 0, description: "pajak (rupiah), dihitung klien" }
+        tax: { type: integer, format: int64, minimum: 0, default: 0, description: "pajak (rupiah), dihitung klien; server menolak bila tidak sama dengan (subtotal - diskon) x tarif tenant, dibulatkan half-up" }
         paid: { type: integer, format: int64, minimum: 0, description: "uang diterima (tunai); QRIS boleh 0" }
         created_at: { type: string, format: date-time, description: waktu di perangkat }
         lines: { type: array, minItems: 1, items: { $ref: "#/components/schemas/SaleLine" } }

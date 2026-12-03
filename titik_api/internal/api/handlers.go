@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -372,6 +373,9 @@ func (s *Server) applyOp(r *http.Request, sc store.Scope, op syncOp) syncResult 
 		var p domain.Sale
 		if err = strict(&p); err == nil {
 			if err = p.Validate(); err == nil {
+				err = s.checkTax(ctx, sc, p)
+			}
+			if err == nil {
 				dup, err = s.Store.ApplySale(ctx, sc, op.OpID, p)
 			}
 		}
@@ -416,6 +420,15 @@ func (s *Server) syncPull(w http.ResponseWriter, r *http.Request, c auth.Claims)
 
 // ---------- transaksi & retur ----------
 
+// checkTax membandingkan pajak penjualan dengan tarif tenant saat ini.
+func (s *Server) checkTax(ctx context.Context, sc store.Scope, p domain.Sale) error {
+	prof, err := s.Store.Profile(ctx, sc.TenantID, sc.BranchID)
+	if err != nil {
+		return err
+	}
+	return p.ValidateTax(prof.TaxBps)
+}
+
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request, c auth.Claims) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {
@@ -441,6 +454,15 @@ func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request, c auth
 		s.storeErr(w, r, err)
 		return
 	}
+	if !domain.Role(c.Role).CanApprove() { // kasir hanya melihat transaksinya sendiri
+		own := items[:0]
+		for _, t := range items {
+			if t.UserID == c.Sub {
+				own = append(own, t)
+			}
+		}
+		items = own
+	}
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 
@@ -448,6 +470,10 @@ func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request, c auth.C
 	t, err := s.Store.GetTransaction(r.Context(), c.Tenant, r.PathValue("id"))
 	if err != nil {
 		s.storeErr(w, r, err)
+		return
+	}
+	if !domain.Role(c.Role).CanApprove() && t.UserID != c.Sub {
+		writeErr(w, 404, "not_found", "data tidak ditemukan") // kasir: hanya miliknya
 		return
 	}
 	writeJSON(w, 200, t)

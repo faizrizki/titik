@@ -281,6 +281,23 @@ type Return struct {
 
 // roundDiv: pembagian bilangan bulat dengan pembulatan half-up (n >= 0, d > 0).
 // Harus identik dengan roundDiv di aplikasi (lib/core/pricing.dart).
+// ExpectedTax: pajak yang benar untuk dasar pengenaan [base] pada tarif [bps], dengan
+// rumus yang sama persis dengan aplikasi (half-up).
+func ExpectedTax(base int64, bps int) int64 {
+	if bps <= 0 || base <= 0 {
+		return 0
+	}
+	return roundDiv(base*int64(bps), 10000)
+}
+
+// ValidateTax: pajak harus sama dengan tarif tenant (bukan sekadar di bawah batas atas).
+func (s Sale) ValidateTax(bps int) error {
+	if want := ExpectedTax(s.Subtotal()-s.Discount, bps); s.Tax != want {
+		return invalid("pajak %d tidak sesuai tarif tenant (seharusnya %d)", s.Tax, want)
+	}
+	return nil
+}
+
 func roundDiv(n, d int64) int64 { return (n*2 + d) / (d * 2) }
 
 // PlanReturn menghitung nilai retur dari transaksi asli (server yang menghitung,

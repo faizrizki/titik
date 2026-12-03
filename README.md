@@ -123,7 +123,7 @@ bila aplikasi dibangun dengan `API_BASE_URL` dan API berjalan.
 - [x] Penyesuaian stok manual dengan alasan dan riwayat pergerakan stok (peringatan stok rendah sudah ada di daftar produk)
 - [ ] Web admin: tim dan akses (butuh server)
 - [ ] QRIS (Midtrans/Xendit)
-- [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas)
+- [x] Validasi pajak sesuai tarif tenant di server; kasir hanya membaca transaksinya sendiri
 - [x] Nomor transaksi unik lintas perangkat (TRX-K7Q-0042: kode perangkat + urutan; demo tetap TRX-0042)
 
 ## Lisensi

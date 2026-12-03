@@ -479,3 +479,60 @@ func TestStockAdjustmentAndMovements(t *testing.T) {
 		t.Fatalf("catatan penyesuaian: %v", a)
 	}
 }
+
+func TestSaleTaxMustMatchTenantRate(t *testing.T) {
+	e := setup(t)
+	tok := e.login("sari@kopisudut.id")
+	_, prof := e.do("GET", "/v1/profile", tok, nil)
+	e.st.SetProfile(domain.Profile{
+		TenantID: prof["tenant_id"].(string), BranchID: prof["branch_id"].(string),
+		BusinessName: "Kopi Sudut", BranchName: "Sudut Dipatiukur", TaxBps: 1100,
+	})
+	pid, price := e.firstProduct(tok)
+	shiftID := domain.NewUUID()
+	push := func(tax int64) string {
+		s := sale(shiftID, pid, price, 1)
+		s["tax"] = tax
+		s["paid"] = price + tax
+		_, out := e.do("POST", "/v1/sync/push", tok, map[string]any{"ops": []any{
+			map[string]any{"op_id": domain.NewUUID(), "type": "shift.open", "payload": map[string]any{"id": shiftID, "opening_cash": 0, "opened_at": time.Now().UTC()}},
+			map[string]any{"op_id": domain.NewUUID(), "type": "transaction.create", "payload": s},
+		}})
+		return out["results"].([]any)[1].(map[string]any)["status"].(string)
+	}
+	want := (price*1100*2 + 10000) / 20000
+	if st := push(want); st != "applied" {
+		t.Fatalf("pajak benar harus diterima: %s", st)
+	}
+	if st := push(want + 1); st != "rejected" {
+		t.Fatalf("pajak salah harus ditolak: %s", st)
+	}
+	if st := push(0); st != "rejected" {
+		t.Fatalf("pajak nol saat tarif 11%% harus ditolak: %s", st)
+	}
+}
+
+func TestCashierSeesOnlyOwnTransactions(t *testing.T) {
+	e := setup(t)
+	cashier := e.login("sari@kopisudut.id")
+	mgr := e.login("dimas@kopisudut.id")
+	pid, price := e.firstProduct(cashier)
+	mine := e.pushSale(cashier, pid, price, 1)
+	theirs := e.pushSale(mgr, pid, price, 1)
+
+	_, out := e.do("GET", "/v1/transactions", cashier, nil)
+	items := out["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["id"] != mine {
+		t.Fatalf("kasir hanya melihat miliknya: %v", items)
+	}
+	_, out = e.do("GET", "/v1/transactions", mgr, nil)
+	if len(out["items"].([]any)) != 2 {
+		t.Fatalf("manajer melihat semua: %v", out["items"])
+	}
+	if code, _ := e.do("GET", "/v1/transactions/"+theirs, cashier, nil); code != 404 {
+		t.Fatalf("kasir membaca transaksi orang lain harus 404: %d", code)
+	}
+	if code, _ := e.do("GET", "/v1/transactions/"+mine, cashier, nil); code != 200 {
+		t.Fatalf("transaksi sendiri harus 200: %d", code)
+	}
+}

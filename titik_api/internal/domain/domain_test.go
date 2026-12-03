@@ -162,3 +162,16 @@ func TestSaleValidationDiscountAndTax(t *testing.T) {
 		t.Errorf("uang kurang dari total+pajak harus ditolak: %v", err)
 	}
 }
+
+func TestExpectedTaxHalfUp(t *testing.T) {
+	cases := []struct {
+		base int64
+		bps  int
+		want int64
+	}{{0, 1100, 0}, {10000, 0, 0}, {10000, 1100, 1100}, {4545, 1100, 500}, {4544, 1100, 500}, {4500, 1100, 495}, {1, 1100, 0}, {46, 1100, 5}}
+	for _, c := range cases {
+		if got := ExpectedTax(c.base, c.bps); got != c.want {
+			t.Errorf("ExpectedTax(%d,%d)=%d, mau %d", c.base, c.bps, got, c.want)
+		}
+	}
+}
