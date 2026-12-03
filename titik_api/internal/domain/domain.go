@@ -80,6 +80,8 @@ type SaleLine struct {
 	// LineDiscount: diskon item (rupiah, untuk seluruh qty baris). Sudah termasuk
 	// di dalam Sale.Discount; dipisah agar retur bisa dihitung per baris.
 	LineDiscount int64 `json:"line_discount"`
+	// Name hanya diisi pada respons baca (nama produk saat ini); diabaikan saat push.
+	Name string `json:"name,omitempty"`
 }
 
 // Net = nilai baris setelah diskon item.
@@ -221,6 +223,13 @@ type Transaction struct {
 	Status     TxnStatus `json:"status"`
 	Refunded   int64     `json:"refunded"`
 	ReceivedAt time.Time `json:"received_at"`
+	// Rev: kursor delta pull; naik saat transaksi dibuat atau berubah (void/retur).
+	Rev int64 `json:"rev"`
+	// CashierName: nama pembuat transaksi (untuk dasbor di perangkat lain).
+	CashierName string `json:"cashier_name,omitempty"`
+	// Returns: riwayat void/retur (hanya pada respons mode delta), agar laporan di
+	// perangkat lain bisa menghitung pengembalian per tanggal retur.
+	Returns []ReturnInfo `json:"returns,omitempty"`
 	// ReturnedQty: jumlah yang sudah diretur per produk (hanya pada detail transaksi).
 	ReturnedQty map[string]int `json:"returned_qty,omitempty"`
 }
@@ -235,6 +244,16 @@ const (
 type ReturnItem struct {
 	ProductID string `json:"product_id"`
 	Qty       int    `json:"qty"`
+}
+
+// ReturnInfo: ringkasan satu void/retur untuk dibaca klien.
+type ReturnInfo struct {
+	ID        string       `json:"id"`
+	Kind      ReturnKind   `json:"kind"`
+	Amount    int64        `json:"amount"`
+	Reason    string       `json:"reason"`
+	CreatedAt time.Time    `json:"created_at"`
+	Items     []ReturnItem `json:"items"`
 }
 
 type Return struct {

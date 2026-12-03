@@ -57,6 +57,9 @@ type Store interface {
 	ApplyShiftClose(ctx context.Context, sc Scope, opID string, s domain.ShiftClose) (dup bool, err error)
 
 	ListTransactions(ctx context.Context, sc Scope, limit int) ([]domain.Transaction, error)
+	// TransactionChanges: transaksi cabang yang dibuat/berubah setelah sinceRev, urut
+	// rev naik (delta pull). rev = kursor berikutnya; more = masih ada halaman lagi.
+	TransactionChanges(ctx context.Context, sc Scope, sinceRev int64, limit int) (items []domain.Transaction, rev int64, more bool, err error)
 	GetTransaction(ctx context.Context, tenantID, id string) (domain.Transaction, error)
 	// CreateReturn memproses retur secara atomik. build dipanggil di DALAM kunci
 	// transaksi dengan data terbaru (agar dua retur serentak tidak menghitung dari

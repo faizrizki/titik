@@ -379,3 +379,57 @@ func TestReturnConcurrentOnPostgres(t *testing.T) {
 		t.Fatalf("jumlah serentak %d harus sama dengan berurutan %d", sumA, want)
 	}
 }
+
+// Delta pull transaksi: rev naik saat transaksi dibuat dan saat status berubah
+// (retur), urutannya benar, dan nama produk/kasir ikut terbaca.
+func TestTransactionChangesOnPostgres(t *testing.T) {
+	s, u := openTestDB(t)
+	ctx := context.Background()
+	sc := store.Scope{TenantID: u.TenantID, BranchID: u.BranchID, UserID: u.ID}
+
+	_, base, _, err := s.TransactionChanges(ctx, sc, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, a, _, sc2 := setupSale(t, s, u, 2, 1)
+	second, _, _, _ := setupSale(t, s, u, 1, 1)
+
+	items, rev, more, err := s.TransactionChanges(ctx, sc, base, 50)
+	if err != nil || more || len(items) != 2 {
+		t.Fatalf("harus 2 transaksi baru: n=%d more=%v err=%v", len(items), more, err)
+	}
+	if items[0].ID != first.ID || items[1].ID != second.ID || items[0].Rev >= items[1].Rev || rev != items[1].Rev {
+		t.Fatalf("urutan/rev salah: %v %v rev=%d", items[0].Rev, items[1].Rev, rev)
+	}
+	if items[0].CashierName == "" || len(items[0].Lines) == 0 || items[0].Lines[0].Name == "" {
+		t.Fatalf("nama kasir/produk harus ikut: %+v", items[0])
+	}
+
+	// Tanpa perubahan: kosong, kursor tetap.
+	none, rev2, _, _ := s.TransactionChanges(ctx, sc, rev, 50)
+	if len(none) != 0 || rev2 != rev {
+		t.Fatalf("harus kosong: %d rev=%d/%d", len(none), rev2, rev)
+	}
+
+	// Retur mengubah baris transaksi -> rev naik -> muncul lagi.
+	id := domain.NewUUID()
+	if _, err := s.CreateReturn(ctx, sc2, first.ID, id,
+		planner(id, domain.ReturnPartial, []domain.ReturnItem{{ProductID: a.ID, Qty: 1}}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	ch, rev3, _, _ := s.TransactionChanges(ctx, sc, rev, 50)
+	if len(ch) != 1 || ch[0].ID != first.ID || ch[0].Status != domain.StatusReturned || ch[0].Rev <= rev || rev3 != ch[0].Rev {
+		t.Fatalf("retur harus muncul di delta: %+v", ch)
+	}
+	if len(ch[0].Returns) != 1 || ch[0].Returns[0].ID != id || ch[0].Returns[0].Kind != domain.ReturnPartial ||
+		ch[0].Returns[0].CreatedAt.IsZero() || len(ch[0].Returns[0].Items) != 1 || ch[0].Returns[0].Items[0].ProductID != a.ID {
+		t.Fatalf("riwayat retur salah: %+v", ch[0].Returns)
+	}
+
+	// Halaman: limit 1 menandai more.
+	page, _, more, _ := s.TransactionChanges(ctx, sc, base, 1)
+	if len(page) != 1 || !more {
+		t.Fatalf("limit 1 harus more=true: n=%d more=%v", len(page), more)
+	}
+}

@@ -341,6 +341,8 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
   @override
   Future<ChangePage> changes(String kind, String? cursor, {int limit = 200}) async {
     _gate();
+    // Demo hanya punya satu perangkat: semua transaksi sudah ada di sisi lokal.
+    if (kind == SyncKind.txn) return const ChangePage();
     final since = int.tryParse(cursor ?? '') ?? 0;
     final rows = <(int, Map<String, dynamic>)>[];
     final dead = <(int, String)>[];

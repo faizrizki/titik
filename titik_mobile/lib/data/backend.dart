@@ -44,6 +44,10 @@ class SyncKind {
   static const price = 'price';
   static const stock = 'stock';
   static const all = [category, product, price, stock];
+
+  /// Transaksi semua kasir untuk dasbor/web admin. Terpisah dari [all]: hanya
+  /// owner/manajer yang menariknya (lihat AppState.canReadAllSales).
+  static const txn = 'txn';
 }
 
 abstract class SyncApi {

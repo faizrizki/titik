@@ -23,6 +23,7 @@ type shift struct {
 type Store struct {
 	mu       sync.Mutex
 	rev      int64
+	txnRev   int64
 	users    []domain.User
 	products map[string]*prod // id -> produk
 	stock    map[string]int   // tenant|branch|product -> qty
@@ -34,6 +35,8 @@ type Store struct {
 	profiles map[string]domain.Profile // tenant|branch
 	refresh  map[string]*refreshTok
 	returns  map[string]domain.Return  // id retur -> hasil
+	retAt    map[string]time.Time      // id retur -> waktu
+	retOrder map[string][]string       // txn -> id retur berurutan
 	returned map[string]map[string]int // txn -> produk -> qty teretur
 }
 
@@ -54,6 +57,7 @@ func New() *Store {
 		shifts: map[string]*shift{}, txns: map[string]*domain.Transaction{},
 		ops: map[string]bool{}, profiles: map[string]domain.Profile{}, refresh: map[string]*refreshTok{},
 		returns: map[string]domain.Return{}, returned: map[string]map[string]int{},
+		retAt: map[string]time.Time{}, retOrder: map[string][]string{},
 	}
 }
 
@@ -282,6 +286,8 @@ func (s *Store) ApplySale(_ context.Context, sc store.Scope, opID string, sale d
 		Sale: sale, BranchID: sc.BranchID, UserID: sc.UserID,
 		Status: domain.StatusPaid, ReceivedAt: time.Now(),
 	}
+	s.txnRev++
+	s.txns[sale.ID].Rev = s.txnRev
 	s.order = append(s.order, sale.ID)
 	for _, l := range sale.Lines {
 		s.stock[key(sc.TenantID, sc.BranchID, l.ProductID)] -= l.Qty
@@ -300,6 +306,54 @@ func (s *Store) ListTransactions(_ context.Context, sc store.Scope, limit int) (
 		}
 	}
 	return out, nil
+}
+
+// TransactionChanges: lihat store.Store. Nama produk dan kasir diisi saat dibaca.
+func (s *Store) TransactionChanges(_ context.Context, sc store.Scope, sinceRev int64, limit int) ([]domain.Transaction, int64, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var all []domain.Transaction
+	for _, id := range s.order {
+		t := s.txns[id]
+		if t.BranchID != sc.BranchID || t.Rev <= sinceRev {
+			continue
+		}
+		if sh, ok := s.shifts[t.ShiftID]; !ok || sh.TenantID != sc.TenantID {
+			continue
+		}
+		out := *t
+		out.Lines = append([]domain.SaleLine(nil), t.Lines...)
+		for i, l := range out.Lines {
+			if p, ok := s.products[l.ProductID]; ok {
+				out.Lines[i].Name = p.Name
+			}
+		}
+		for _, u := range s.users {
+			if u.ID == t.UserID {
+				out.CashierName = u.Name
+				break
+			}
+		}
+		for _, rid := range s.retOrder[t.ID] {
+			r := s.returns[rid]
+			out.Returns = append(out.Returns, domain.ReturnInfo{ID: r.ID, Kind: r.Kind, Amount: r.Amount,
+				Reason: r.Reason, CreatedAt: s.retAt[rid], Items: append([]domain.ReturnItem(nil), r.Items...)})
+		}
+		all = append(all, out)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Rev < all[j].Rev })
+	more := len(all) > limit
+	if more {
+		all = all[:limit]
+	}
+	rev := sinceRev
+	if n := len(all); n > 0 {
+		rev = all[n-1].Rev
+	}
+	if all == nil {
+		all = []domain.Transaction{}
+	}
+	return all, rev, more, nil
 }
 
 func (s *Store) GetTransaction(_ context.Context, tenantID, id string) (domain.Transaction, error) {
@@ -355,6 +409,8 @@ func (s *Store) CreateReturn(_ context.Context, sc store.Scope, txnID, retID str
 		t.Status = domain.StatusReturned
 	}
 	t.Refunded += r.Amount
+	s.txnRev++
+	t.Rev = s.txnRev
 	if s.returned[txnID] == nil {
 		s.returned[txnID] = map[string]int{}
 	}
@@ -363,6 +419,8 @@ func (s *Store) CreateReturn(_ context.Context, sc store.Scope, txnID, retID str
 		s.returned[txnID][it.ProductID] += it.Qty
 	}
 	s.returns[r.ID] = r
+	s.retAt[r.ID] = time.Now()
+	s.retOrder[txnID] = append(s.retOrder[txnID], r.ID)
 	s.Audit = append(s.Audit, "return:"+r.ID+":approved_by:"+r.ApprovedBy)
 	return r, nil
 }

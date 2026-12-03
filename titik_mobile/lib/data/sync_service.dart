@@ -191,7 +191,8 @@ class SyncService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _pull() async {
-    for (final kind in SyncKind.all) {
+    final kinds = [...SyncKind.all, if (state.canReadAllSales) SyncKind.txn];
+    for (final kind in kinds) {
       var cursor = state.cursors[kind];
       while (true) {
         try {

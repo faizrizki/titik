@@ -233,4 +233,50 @@ void main() {
         cashier.createProduct(sku: 'Z', name: 'Z', categoryId: '', price: 1),
         throwsA(isA<BusinessRuleException>()));
   }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('dasbor manajer membaca transaksi dan retur kasir dari perangkat lain', () async {
+    HttpOverrides.global = null;
+    Future<(AppState, SyncService)> device(String email) async {
+      final tokens = MemoryTokenStore();
+      final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+      final state = AppState(store: MemoryStore(), tokens: tokens)
+        ..auth = api
+        ..returns = api;
+      await state.init();
+      final sync = SyncService(
+          state: state, api: api, probe: ManualConnectivity(true), periodic: const Duration(days: 1));
+      state.sync = sync;
+      await state.login(email, 'rahasia123');
+      await sync.syncNow(force: true);
+      return (state, sync);
+    }
+
+    final (cashier, cashierSync) = await device('sari@kopisudut.id');
+    final (mgr, mgrSync) = await device('dimas@kopisudut.id');
+    expect(cashier.canReadAllSales, isFalse);
+
+    final p = cashier.products.first;
+    await cashier.openShift(100000);
+    cashier.add(p.id, 2);
+    final t = await cashier.checkout(PayMethod.cash, cashier.total);
+    await cashierSync.syncNow(force: true);
+    expect(cashier.txnByUuid(t.uuid)!.synced, isTrue);
+
+    await mgrSync.syncNow(force: true);
+    final seen = mgr.txnByUuid(t.uuid);
+    expect(seen, isNotNull, reason: 'manajer melihat penjualan kasir');
+    expect(seen!.total, t.total);
+    expect(seen.cashierName, isNotEmpty);
+    expect(seen.lines.single.name, p.name);
+
+    final r = await cashier.applyReturnOnline(
+        ReturnRequest(txnId: t.id, fullVoid: false, items: {p.id: 1}, reason: 'uji', amount: 0),
+        '1234');
+    await mgrSync.syncNow(force: true);
+    expect(mgr.txnByUuid(t.uuid)!.refunded, r.amount);
+    expect(mgr.refunds.where((x) => x.orderUuid == t.uuid), hasLength(1));
+    await mgrSync.syncNow(force: true); // idempoten
+    expect(mgr.refunds.where((x) => x.orderUuid == t.uuid), hasLength(1));
+    expect(cashier.cursors.containsKey(SyncKind.txn), isFalse, reason: 'kasir tidak menarik');
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
 }

@@ -317,10 +317,90 @@ class TitikApiBackend
         return ChangePage(items: [
           for (final e in lv.entries) {'productId': e.key, 'balance': (e.value as num).toInt()}
         ]);
+      case SyncKind.txn:
+        // Mundur beberapa rev: transaksi bisa commit tidak berurutan di server, dan
+        // penerapan di klien idempoten per uuid, jadi tumpang tindih aman.
+        final cur = int.tryParse(cursor ?? '') ?? 0;
+        final back = limit ~/ 4 < txnOverlap ? limit ~/ 4 : txnOverlap;
+        final since = cur > back ? cur - back : 0;
+        final r = await _send((h) => _c.get(
+            _u('/v1/transactions', {'since_rev': '$since', 'limit': '$limit'}),
+            headers: h));
+        final j = _json(r);
+        final rev = (j['rev'] as num).toInt();
+        return ChangePage(
+            items: [
+              for (final e in (j['items'] as List).cast<Map>())
+                {
+                  ...txnFromApi(e.cast<String, dynamic>()).toJson(),
+                  'returns': e['returns'] ?? const [], // dipakai AppState untuk catatan Refund
+                }
+            ],
+            nextCursor: rev > cur ? '$rev' : null,
+            hasMore: j['has_more'] == true);
       default:
         // Kategori ikut di dalam produk; harga ikut di dalam produk.
         return const ChangePage();
     }
+  }
+
+  /// Jumlah rev yang diulang tiap tarikan transaksi (lihat [changes]).
+  static const txnOverlap = 50;
+
+  /// Transaksi dari server (GET /v1/transactions?since_rev=) menjadi [Txn] lokal.
+  /// Server tidak menyimpan nama produk per baris di tabel transaksi; nama diambil
+  /// dari katalog saat dibaca. Daftar retur dipakai [AppState] untuk catatan Refund.
+  static Txn txnFromApi(Map<String, dynamic> j) {
+    final lines = <TxnLine>[];
+    var subtotal = 0, itemDiscount = 0;
+    for (final e in ((j['lines'] as List?) ?? const []).cast<Map>()) {
+      final qty = (e['qty'] as num).toInt();
+      final unit = (e['unit_price'] as num).toInt();
+      final disc = ((e['line_discount'] as num?) ?? 0).toInt();
+      subtotal += qty * unit;
+      itemDiscount += disc;
+      lines.add(TxnLine(
+        productId: e['product_id'] as String,
+        name: (e['name'] as String?) ?? 'Produk',
+        unitPrice: unit,
+        qty: qty,
+        discount: disc > 0 ? Discount.amount(disc) : const Discount.none(),
+      ));
+    }
+    final discountTotal = ((j['discount'] as num?) ?? 0).toInt();
+    final txnDiscount = discountTotal > itemDiscount ? discountTotal - itemDiscount : 0;
+    final tax = ((j['tax'] as num?) ?? 0).toInt();
+    final base = subtotal - itemDiscount - txnDiscount;
+    final returned = <String, int>{};
+    for (final r in ((j['returns'] as List?) ?? const []).cast<Map>()) {
+      for (final it in ((r['items'] as List?) ?? const []).cast<Map>()) {
+        final id = it['product_id'] as String;
+        returned[id] = (returned[id] ?? 0) + (it['qty'] as num).toInt();
+      }
+    }
+    return Txn(
+      uuid: j['id'] as String,
+      id: (j['number'] as String?) ?? (j['id'] as String),
+      time: DateTime.parse(j['created_at'] as String).toLocal(),
+      method: j['method'] == 'qris' ? PayMethod.qris : PayMethod.cash,
+      lines: lines,
+      totals: Totals(
+          subtotal: subtotal,
+          itemDiscount: itemDiscount,
+          txnDiscount: txnDiscount,
+          taxBase: base,
+          tax: tax,
+          total: base + tax),
+      paid: ((j['paid'] as num?) ?? 0).toInt(),
+      txnDiscount: txnDiscount > 0 ? Discount.amount(txnDiscount) : const Discount.none(),
+      status: TxnStatus.values.byName((j['status'] as String?) ?? 'paid'),
+      syncState: SyncState.synced,
+      refunded: ((j['refunded'] as num?) ?? 0).toInt(),
+      shiftId: (j['shift_id'] as String?) ?? '',
+      cashierName: (j['cashier_name'] as String?) ?? '',
+      branchId: (j['branch_id'] as String?) ?? '',
+      returnedQty: returned,
+    );
   }
 
   // ---------- kelola katalog ----------

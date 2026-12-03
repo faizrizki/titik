@@ -591,7 +591,9 @@ class AppState extends ChangeNotifier {
     return txn;
   }
 
-  Txn txn(String id) => txns.firstWhere((t) => t.id == id || t.uuid == id);
+  /// Nomor tampil (TRX-xxxx) belum unik lintas perangkat, jadi uuid didahulukan.
+  Txn txn(String id) => txns.firstWhere((t) => t.uuid == id,
+      orElse: () => txns.firstWhere((t) => t.id == id));
 
   // ---------- void / retur (BR-07, BR-13) ----------
   DateTime? _pinLockedUntil;
@@ -944,6 +946,8 @@ class AppState extends ChangeNotifier {
           _serverStock[id] = bal;
           ops.add(Op.put(T.stock, id, {'productId': id, 'balance': bal}));
         }
+      case SyncKind.txn:
+        _applyRemoteTxns(page, ops);
     }
     if (page.nextCursor != null) {
       ops.add(Op.put(T.meta, 'cursor:$kind', {'id': 'cursor:$kind', 'value': page.nextCursor}));
@@ -952,6 +956,61 @@ class AppState extends ChangeNotifier {
     if (page.nextCursor != null) cursors[kind] = page.nextCursor!;
     _recomputeStock();
     notifyListeners();
+  }
+
+  /// Owner/manajer menarik transaksi semua kasir dari server untuk dasbor.
+  bool get canReadAllSales => role == 'manager' || role == 'owner';
+
+  /// Menerapkan transaksi dari server (perangkat lain atau milik sendiri). Idempoten
+  /// per uuid. Transaksi lokal yang belum tersinkron tidak disentuh; yang sudah ada
+  /// hanya menerima status dan nilai retur bila server lebih maju. Retur dari server
+  /// dicatat sebagai [Refund] (dengan waktu retur) agar laporan menghitung pengembalian.
+  void _applyRemoteTxns(ChangePage page, List<Op> ops) {
+    final knownRefunds = {for (final r in refunds) r.uuid};
+    for (final j in page.items) {
+      final inc = Txn.fromJson(j);
+      final i = txns.indexWhere((t) => t.uuid == inc.uuid);
+      if (i >= 0) {
+        final cur = txns[i];
+        if (cur.syncState != SyncState.synced) continue;
+        if (inc.refunded >= cur.refunded &&
+            (cur.status != inc.status || cur.refunded != inc.refunded)) {
+          cur.status = inc.status;
+          cur.refunded = inc.refunded;
+          cur.returnedQty
+            ..clear()
+            ..addAll(inc.returnedQty);
+          ops.add(Op.put(T.orders, cur.uuid, cur.toJson()));
+        }
+      } else {
+        txns.add(inc);
+        ops.add(Op.put(T.orders, inc.uuid, inc.toJson()));
+      }
+      for (final r in ((j['returns'] as List?) ?? const []).cast<Map>()) {
+        final id = r['id'] as String;
+        if (!knownRefunds.add(id)) continue;
+        final refund = Refund(
+          uuid: id,
+          orderUuid: inc.uuid,
+          fullVoid: r['kind'] == 'void',
+          items: {
+            for (final it in ((r['items'] as List?) ?? const []).cast<Map>())
+              it['product_id'] as String: (it['qty'] as num).toInt()
+          },
+          reason: (r['reason'] as String?) ?? '',
+          amount: (r['amount'] as num).toInt(),
+          method: inc.method,
+          approvedById: '',
+          approvedByName: '',
+          requestedBy: '',
+          time: DateTime.parse(r['created_at'] as String).toLocal(),
+          shiftId: inc.shiftId,
+        );
+        refunds.add(refund);
+        ops.add(Op.put(T.refunds, refund.uuid, refund.toJson()));
+      }
+    }
+    txns.sort((a, b) => b.time.compareTo(a.time));
   }
 
   // ---------- kelola katalog (owner/manajer) ----------

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -319,3 +320,111 @@ func TestRefreshUnknownAndLogout(t *testing.T) {
 		t.Fatalf("setelah logout refresh harus 401, dapat %d", c)
 	}
 }
+
+// pushSale: kasir mengirim shift + satu transaksi; mengembalikan id transaksi.
+func (e *env) pushSale(tok, pid string, price int64, qty int) string {
+	e.t.Helper()
+	shiftID := domain.NewUUID()
+	s := sale(shiftID, pid, price, qty)
+	code, out := e.do("POST", "/v1/sync/push", tok, map[string]any{"ops": []any{
+		map[string]any{"op_id": domain.NewUUID(), "type": "shift.open", "payload": map[string]any{"id": shiftID, "opening_cash": 0, "opened_at": time.Now().UTC()}},
+		map[string]any{"op_id": domain.NewUUID(), "type": "transaction.create", "payload": s},
+	}})
+	if code != 200 {
+		e.t.Fatalf("push: %d %v", code, out)
+	}
+	return s["id"].(string)
+}
+
+func TestTransactionDeltaPull(t *testing.T) {
+	e := setup(t)
+	cashier := e.login("sari@kopisudut.id")
+	manager := e.login("dimas@kopisudut.id")
+	owner := e.login("owner@kopisudut.id")
+	pid, price := e.firstProduct(cashier)
+
+	id1 := e.pushSale(cashier, pid, price, 2)
+
+	// Kasir tidak boleh membaca penjualan semua kasir lewat mode delta.
+	if code, _ := e.do("GET", "/v1/transactions?since_rev=0", cashier, nil); code != 403 {
+		t.Fatalf("kasir harus 403, dapat %d", code)
+	}
+
+	// Manajer di perangkat lain menerima transaksi beserta nama kasir dan nama produk.
+	code, out := e.do("GET", "/v1/transactions?since_rev=0", manager, nil)
+	if code != 200 {
+		t.Fatalf("manajer: %d %v", code, out)
+	}
+	items := out["items"].([]any)
+	if len(items) != 1 || out["has_more"] != false {
+		t.Fatalf("harus 1 transaksi: %v", out)
+	}
+	tx := items[0].(map[string]any)
+	if tx["id"] != id1 || tx["cashier_name"] != "Sari Lestari" {
+		t.Fatalf("transaksi/kasir salah: %v", tx)
+	}
+	if ln := tx["lines"].([]any)[0].(map[string]any); ln["name"] == nil || ln["name"] == "" {
+		t.Fatalf("nama produk harus ikut: %v", ln)
+	}
+	rev1 := out["rev"].(float64)
+	if rev1 <= 0 || tx["rev"].(float64) != rev1 {
+		t.Fatalf("rev salah: %v", out)
+	}
+
+	// Tanpa perubahan baru: kosong, kursor tetap.
+	_, out = e.do("GET", "/v1/transactions?since_rev="+itoa(rev1), owner, nil)
+	if len(out["items"].([]any)) != 0 || out["rev"].(float64) != rev1 {
+		t.Fatalf("harus kosong dengan kursor sama: %v", out)
+	}
+
+	// Retur mengubah status -> muncul lagi di delta dengan rev lebih tinggi.
+	path := "/v1/transactions/" + id1 + "/returns"
+	if code, o := e.do("POST", path, cashier, map[string]any{"kind": "partial", "reason": "Salah input", "manager_pin": "1234",
+		"items": []map[string]any{{"product_id": pid, "qty": 1}}}); code != 201 {
+		t.Fatalf("retur: %d %v", code, o)
+	}
+	_, out = e.do("GET", "/v1/transactions?since_rev="+itoa(rev1), manager, nil)
+	items = out["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("retur harus muncul di delta: %v", out)
+	}
+	tx = items[0].(map[string]any)
+	if tx["status"] != "returned" || int64(tx["refunded"].(float64)) != price || tx["rev"].(float64) <= rev1 {
+		t.Fatalf("status/refunded/rev setelah retur salah: %v", tx)
+	}
+	rets, _ := tx["returns"].([]any)
+	if len(rets) != 1 {
+		t.Fatalf("riwayat retur harus ikut: %v", tx["returns"])
+	}
+	ret := rets[0].(map[string]any)
+	if ret["kind"] != "partial" || int64(ret["amount"].(float64)) != price || ret["created_at"] == nil ||
+		len(ret["items"].([]any)) != 1 || ret["items"].([]any)[0].(map[string]any)["product_id"] != pid {
+		t.Fatalf("isi retur salah: %v", ret)
+	}
+
+	// Paginasi: limit 1 dari dua transaksi.
+	id2 := e.pushSale(cashier, pid, price, 1)
+	_, out = e.do("GET", "/v1/transactions?since_rev=0&limit=1", manager, nil)
+	if len(out["items"].([]any)) != 1 || out["has_more"] != true {
+		t.Fatalf("halaman pertama harus has_more: %v", out)
+	}
+	_, out = e.do("GET", "/v1/transactions?since_rev="+itoa(out["rev"].(float64))+"&limit=1", manager, nil)
+	if len(out["items"].([]any)) != 1 || out["has_more"] != false || out["items"].([]any)[0].(map[string]any)["id"] == nil {
+		t.Fatalf("halaman kedua salah: %v (id2=%s)", out, id2)
+	}
+}
+
+func TestTransactionDeltaTenantIsolation(t *testing.T) {
+	e := setup(t)
+	cashier := e.login("sari@kopisudut.id")
+	pid, price := e.firstProduct(cashier)
+	e.pushSale(cashier, pid, price, 1)
+	pw, _ := auth.Hash("rahasia123")
+	e.st.AddUser(domain.User{ID: domain.NewUUID(), TenantID: "99999999-9999-4999-8999-999999999999", BranchID: domain.NewUUID(), Name: "Lain", Email: "lain@toko.id", Role: domain.RoleOwner, PasswordHash: pw})
+	code, out := e.do("GET", "/v1/transactions?since_rev=0", e.login("lain@toko.id"), nil)
+	if code != 200 || len(out["items"].([]any)) != 0 {
+		t.Fatalf("tenant lain tidak boleh melihat transaksi: %d %v", code, out)
+	}
+}
+
+func itoa(f float64) string { return strconv.FormatInt(int64(f), 10) }

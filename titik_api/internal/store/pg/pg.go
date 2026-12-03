@@ -424,13 +424,14 @@ func (s *Store) ApplySale(ctx context.Context, sc store.Scope, opID string, sale
 
 const txnCols = `t.id::text, t.shift_id::text, t.number, t.method, t.discount, t.tax, t.paid, t.created_at,
 	t.branch_id::text, t.user_id::text, t.status, t.received_at,
-	COALESCE((SELECT SUM(r.amount) FROM returns r WHERE r.transaction_id = t.id), 0)`
+	COALESCE((SELECT SUM(r.amount) FROM returns r WHERE r.transaction_id = t.id), 0),
+	t.rev, COALESCE((SELECT u.name FROM users u WHERE u.id = t.user_id), '')`
 
 func scanTxn(row pgx.Row) (domain.Transaction, error) {
 	var t domain.Transaction
 	var method, status string
 	err := row.Scan(&t.ID, &t.ShiftID, &t.Number, &method, &t.Discount, &t.Tax, &t.Paid, &t.CreatedAt,
-		&t.BranchID, &t.UserID, &status, &t.ReceivedAt, &t.Refunded)
+		&t.BranchID, &t.UserID, &status, &t.ReceivedAt, &t.Refunded, &t.Rev, &t.CashierName)
 	t.Method, t.Status = domain.PayMethod(method), domain.TxnStatus(status)
 	return t, err
 }
@@ -484,6 +485,127 @@ func (s *Store) ListTransactions(ctx context.Context, sc store.Scope, limit int)
 		}
 	}
 	return out, lr.Err()
+}
+
+// TransactionChanges: lihat store.Store. Kursor = transactions.rev.
+func (s *Store) TransactionChanges(ctx context.Context, sc store.Scope, sinceRev int64, limit int) ([]domain.Transaction, int64, bool, error) {
+	if sc.BranchID == "" {
+		return []domain.Transaction{}, sinceRev, false, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+txnCols+` FROM transactions t
+		WHERE t.tenant_id = $1 AND t.branch_id = $2 AND t.rev > $3
+		ORDER BY t.rev ASC LIMIT $4`, sc.TenantID, sc.BranchID, sinceRev, limit+1)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer rows.Close()
+	out := []domain.Transaction{}
+	for rows.Next() {
+		t, err := scanTxn(rows)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	rows.Close()
+	more := len(out) > limit
+	if more {
+		out = out[:limit]
+	}
+	rev := sinceRev
+	idx := make(map[string]int, len(out))
+	ids := make([]string, 0, len(out))
+	for i, t := range out {
+		idx[t.ID] = i
+		ids = append(ids, t.ID)
+		if t.Rev > rev {
+			rev = t.Rev
+		}
+	}
+	if len(ids) == 0 {
+		return out, rev, more, nil
+	}
+	lr, err := s.pool.Query(ctx, `
+		SELECT l.transaction_id::text, l.product_id::text, l.qty, l.unit_price, l.line_discount, p.name
+		FROM transaction_lines l JOIN products p ON p.id = l.product_id
+		WHERE l.transaction_id = ANY($1::uuid[])
+		ORDER BY l.id`, ids)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer lr.Close()
+	for lr.Next() {
+		var tid string
+		var l domain.SaleLine
+		if err := lr.Scan(&tid, &l.ProductID, &l.Qty, &l.UnitPrice, &l.LineDiscount, &l.Name); err != nil {
+			return nil, 0, false, err
+		}
+		if i, ok := idx[tid]; ok {
+			out[i].Lines = append(out[i].Lines, l)
+		}
+	}
+	if err := lr.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	lr.Close()
+
+	// Riwayat void/retur per transaksi (waktu, nilai, barang).
+	rr, err := s.pool.Query(ctx, `
+		SELECT r.id::text, r.transaction_id::text, r.kind, r.amount, r.reason, r.created_at
+		FROM returns r WHERE r.transaction_id = ANY($1::uuid[])
+		ORDER BY r.created_at, r.id`, ids)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer rr.Close()
+	type loc struct{ txn, ret int }
+	retIdx := map[string]loc{}
+	for rr.Next() {
+		var tid, kind string
+		var ri domain.ReturnInfo
+		if err := rr.Scan(&ri.ID, &tid, &kind, &ri.Amount, &ri.Reason, &ri.CreatedAt); err != nil {
+			return nil, 0, false, err
+		}
+		ri.Kind = domain.ReturnKind(kind)
+		ri.Items = []domain.ReturnItem{}
+		if i, ok := idx[tid]; ok {
+			out[i].Returns = append(out[i].Returns, ri)
+			retIdx[ri.ID] = loc{i, len(out[i].Returns) - 1}
+		}
+	}
+	if err := rr.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	rr.Close()
+	if len(retIdx) == 0 {
+		return out, rev, more, nil
+	}
+	retIDs := make([]string, 0, len(retIdx))
+	for id := range retIdx {
+		retIDs = append(retIDs, id)
+	}
+	ll, err := s.pool.Query(ctx, `
+		SELECT return_id::text, product_id::text, qty FROM return_lines
+		WHERE return_id = ANY($1::uuid[]) ORDER BY return_id, product_id`, retIDs)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer ll.Close()
+	for ll.Next() {
+		var rid string
+		var it domain.ReturnItem
+		if err := ll.Scan(&rid, &it.ProductID, &it.Qty); err != nil {
+			return nil, 0, false, err
+		}
+		if p, ok := retIdx[rid]; ok {
+			out[p.txn].Returns[p.ret].Items = append(out[p.txn].Returns[p.ret].Items, it)
+		}
+	}
+	return out, rev, more, ll.Err()
 }
 
 func (s *Store) GetTransaction(ctx context.Context, tenantID, id string) (domain.Transaction, error) {

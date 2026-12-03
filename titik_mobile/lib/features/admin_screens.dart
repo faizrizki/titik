@@ -252,8 +252,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ])
               else ...[left, gap16, right],
               gap16,
-              const Text('Dihitung dari data di perangkat ini.',
-                  style: TextStyle(fontSize: 12, color: TK.mut)),
+              Text(
+                  AppState.demoMode
+                      ? 'Dihitung dari data di perangkat ini.'
+                      : 'Dihitung dari transaksi semua perangkat yang sudah tersinkron.',
+                  style: const TextStyle(fontSize: 12, color: TK.mut)),
             ]),
           );
         });

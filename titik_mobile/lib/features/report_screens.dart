@@ -86,9 +86,8 @@ class _ReportScreenState extends State<ReportScreen> {
             ReportTopProducts(r),
             gap16,
             Text(
-              isOwner
-                  ? 'Dihitung dari data di perangkat ini. Owner melihat hingga 7 hari.'
-                  : 'Dihitung dari data di perangkat ini. Laporan 7 hari khusus owner.',
+              '${AppState.demoMode || !s.canReadAllSales ? 'Dihitung dari data di perangkat ini.' : 'Dihitung dari transaksi semua perangkat yang sudah tersinkron.'} '
+              '${isOwner ? 'Owner melihat hingga 7 hari.' : 'Laporan 7 hari khusus owner.'}',
               style: const TextStyle(fontSize: 12, color: TK.mut),
             ),
           ]),

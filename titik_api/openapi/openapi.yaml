@@ -205,9 +205,19 @@ paths:
   /v1/transactions:
     get:
       tags: [transactions]
-      summary: Riwayat transaksi cabang pengguna
+      summary: Riwayat transaksi cabang pengguna, atau delta perubahan (since_rev)
+      description: |
+        Tanpa `since_rev`: transaksi terbaru cabang (terbaru dulu).
+
+        Dengan `since_rev` (delta pull untuk dasbor/web admin di perangkat lain): transaksi
+        cabang yang dibuat atau berubah (void/retur) setelah kursor itu, urut `rev` naik.
+        Hanya owner/manajer (403 untuk kasir) karena memuat penjualan semua kasir. Pakai
+        `rev` di respons sebagai `since_rev` berikutnya; ulangi selama `has_more`. Klien
+        sebaiknya mundur beberapa rev (mis. 50) karena transaksi bisa commit tidak
+        berurutan; penerapan di klien idempoten per `id`.
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: since_rev, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
       responses:
         "200":
           description: OK
@@ -217,6 +227,9 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Transaction" } }
+                  rev: { type: integer, format: int64, description: "kursor berikutnya (hanya mode since_rev)" }
+                  has_more: { type: boolean, description: "masih ada halaman (hanya mode since_rev)" }
+        "403": { $ref: "#/components/responses/Error" }
   /v1/transactions/{id}:
     get:
       tags: [transactions]
@@ -349,6 +362,7 @@ components:
         qty: { type: integer, minimum: 1 }
         unit_price: { type: integer, format: int64, minimum: 0, description: "harga saat transaksi (snapshot)" }
         line_discount: { type: integer, format: int64, minimum: 0, default: 0, description: "diskon item (rupiah, seluruh qty baris); sudah termasuk di Sale.discount" }
+        name: { type: string, readOnly: true, description: "nama produk saat ini (hanya pada respons mode since_rev)" }
     Sale:
       type: object
       required: [id, shift_id, number, method, discount, paid, created_at, lines]
@@ -389,6 +403,22 @@ components:
             status: { type: string, enum: [paid, voided, returned] }
             refunded: { type: integer, format: int64 }
             received_at: { type: string, format: date-time }
+            rev: { type: integer, format: int64, description: "kursor delta; naik saat dibuat atau berubah" }
+            cashier_name: { type: string }
+            returns:
+              type: array
+              description: "riwayat void/retur (hanya pada mode since_rev)"
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  kind: { type: string, enum: [void, partial] }
+                  amount: { type: integer, format: int64 }
+                  reason: { type: string }
+                  created_at: { type: string, format: date-time }
+                  items:
+                    type: array
+                    items: { type: object, properties: { product_id: { type: string, format: uuid }, qty: { type: integer } } }
             returned_qty: { type: object, additionalProperties: { type: integer }, description: "qty yang sudah diretur per produk (hanya pada detail)" }
     SyncOp:
       type: object

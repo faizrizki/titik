@@ -311,4 +311,75 @@ void main() {
               .having((e) => e.message, 'message', 'hanya owner/manajer')));
     });
   });
+
+  group('transaksi semua perangkat (since_rev)', () {
+    Map<String, dynamic> apiTxn({List<Map<String, dynamic>> returns = const [], String status = 'paid', int refunded = 0}) => {
+          'id': 'aaaaaaaa-0000-4000-8000-000000000001',
+          'number': 'TRX-0007',
+          'created_at': '2026-11-23T02:00:00Z',
+          'method': 'cash',
+          'status': status,
+          'discount': 3000,
+          'tax': 1000,
+          'paid': 20000,
+          'refunded': refunded,
+          'cashier_name': 'Sari',
+          'lines': [
+            {'product_id': 'p1', 'qty': 2, 'unit_price': 5000, 'line_discount': 1000, 'name': 'Kopi'},
+            {'product_id': 'p2', 'qty': 1, 'unit_price': 4000},
+          ],
+          'returns': returns,
+        };
+
+    test('txnFromApi menyusun ulang subtotal, diskon, pajak, dan total', () {
+      final t = TitikApiBackend.txnFromApi(apiTxn());
+      expect(t.id, 'TRX-0007');
+      expect(t.cashierName, 'Sari');
+      expect(t.totals.subtotal, 14000);
+      expect(t.totals.itemDiscount, 1000);
+      expect(t.totals.txnDiscount, 2000);
+      expect(t.totals.tax, 1000);
+      expect(t.total, 12000);
+      expect(t.lines.map((l) => l.name), ['Kopi', 'Produk']);
+      expect(t.synced, isTrue);
+    });
+
+    test('txnFromApi menghitung jumlah retur per produk', () {
+      final t = TitikApiBackend.txnFromApi(apiTxn(status: 'returned', refunded: 5000, returns: [
+        {
+          'id': 'r1', 'kind': 'return', 'amount': 5000, 'reason': 'x',
+          'created_at': '2026-11-23T03:00:00Z',
+          'items': [{'product_id': 'p1', 'qty': 1}]
+        }
+      ]));
+      expect(t.status, TxnStatus.returned);
+      expect(t.refunded, 5000);
+      expect(t.returnedQty['p1'], 1);
+    });
+
+    test('changes(txn) meminta since_rev mundur 50 dan kursor maju ke rev server', () async {
+      late Uri seen;
+      final a = api(MockClient((r) async {
+        seen = r.url;
+        return http.Response(jsonEncode({'items': [apiTxn()], 'rev': 140, 'has_more': true}), 200);
+      }));
+      final page = await a.changes(SyncKind.txn, '120', limit: 400);
+      expect(seen.path, '/v1/transactions');
+      expect(seen.queryParameters, {'since_rev': '70', 'limit': '400'});
+      expect(page.nextCursor, '140');
+      expect(page.hasMore, isTrue);
+      expect(page.items.single['uuid'], 'aaaaaaaa-0000-4000-8000-000000000001');
+    });
+
+    test('changes(txn) tanpa kursor mulai dari 0 dan tidak memajukan kursor bila rev tidak naik', () async {
+      late Uri seen;
+      final a = api(MockClient((r) async {
+        seen = r.url;
+        return http.Response(jsonEncode({'items': [], 'rev': 0, 'has_more': false}), 200);
+      }));
+      final page = await a.changes(SyncKind.txn, null);
+      expect(seen.queryParameters['since_rev'], '0');
+      expect(page.nextCursor, isNull);
+    });
+  });
 }

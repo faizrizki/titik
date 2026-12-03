@@ -365,6 +365,21 @@ func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request, c auth
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	// Mode delta (?since_rev=): untuk dasbor/web admin di perangkat lain. Memuat
+	// penjualan semua kasir, jadi hanya owner/manajer.
+	if r.URL.Query().Has("since_rev") {
+		if c.Role != string(domain.RoleOwner) && c.Role != string(domain.RoleManager) {
+			writeErr(w, 403, "forbidden", "hanya owner/manajer yang boleh membaca penjualan semua kasir")
+			return
+		}
+		items, rev, more, err := s.Store.TransactionChanges(r.Context(), scopeOf(c), revParam(r), limit)
+		if err != nil {
+			s.storeErr(w, r, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": items, "rev": rev, "has_more": more})
+		return
+	}
 	items, err := s.Store.ListTransactions(r.Context(), scopeOf(c), limit)
 	if err != nil {
 		s.storeErr(w, r, err)
