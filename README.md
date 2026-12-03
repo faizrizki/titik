@@ -14,6 +14,8 @@ Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jar
 
 **Demo langsung:** https://faizrizki.github.io/titik/ (jalan di peramban, data demo, tanpa server).
 
+**Coba di Android:** unduh APK demo dari [Releases](https://github.com/faizrizki/titik/releases/tag/v1.0.0-demo) (`titik-demo-arm64.apk` untuk HP modern). Berjalan offline, tanpa server. Di layar login ada tombol sekali ketuk untuk peran Kasir, Manajer, dan Owner.
+
 Web admin belum dibuat. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
 
 ## Yang menarik secara teknis
