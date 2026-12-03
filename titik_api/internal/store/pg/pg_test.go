@@ -490,3 +490,27 @@ func TestStockAdjustmentOnPostgres(t *testing.T) {
 		t.Fatalf("catatan dan pelaku harus ikut: %+v", mv[len(mv)-2])
 	}
 }
+
+func TestAuditLogOnPostgres(t *testing.T) {
+	s, u := openTestDB(t)
+	ctx := context.Background()
+	sc := store.Scope{TenantID: u.TenantID, BranchID: u.BranchID, UserID: u.ID}
+	p, err := s.CreateProduct(ctx, sc, domain.Product{SKU: "AUD-" + domain.NewUUID()[:8], Name: "Uji audit", Price: 1}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdjustStock(ctx, sc, p.ID, -2, "rusak"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.AuditLog(ctx, u.TenantID, 5)
+	if err != nil || len(log) == 0 {
+		t.Fatalf("audit: %d %v", len(log), err)
+	}
+	e := log[0]
+	if e.Action != "stock.adjust" || e.EntityID != p.ID || e.Actor == "" || e.Meta["note"] != "rusak" {
+		t.Fatalf("entri terbaru salah: %+v", e)
+	}
+	if other, _ := s.AuditLog(ctx, domain.NewUUID(), 5); len(other) != 0 {
+		t.Fatalf("tenant lain harus kosong: %d", len(other))
+	}
+}

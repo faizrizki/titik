@@ -216,6 +216,26 @@ paths:
                     items: { $ref: "#/components/schemas/StockMovement" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/audit:
+    get:
+      tags: [catalog]
+      summary: Audit log tenant, terbaru dulu (owner/manajer)
+      description: Mencatat retur/void yang disetujui (`return.approve`) dan penyesuaian stok (`stock.adjust`).
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditEntry" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/sync/push:
     post:
       tags: [sync]
@@ -444,6 +464,16 @@ components:
         id: { type: string, format: uuid }
         closing_cash: { type: integer, format: int64, minimum: 0 }
         closed_at: { type: string, format: date-time }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: string }
+        actor: { type: string, description: "Nama pelaku" }
+        action: { type: string, enum: [return.approve, stock.adjust] }
+        entity: { type: string }
+        entity_id: { type: string }
+        meta: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
     StockMovement:
       type: object
       properties:

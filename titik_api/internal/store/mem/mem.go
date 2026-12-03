@@ -41,11 +41,28 @@ type Store struct {
 	retOrder map[string][]string       // txn -> id retur berurutan
 	returned map[string]map[string]int // txn -> produk -> qty teretur
 	moves    []move                    // riwayat stok, urut waktu
+	auditLog []domain.AuditEntry       // sejajar dengan auditTen (tenant pemilik)
+	auditTen []string
 }
 
 type move struct {
 	tenant, branch, by string
 	domain.StockMovement
+}
+
+// addAudit mencatat entri audit terstruktur. Pemanggil memegang s.mu.
+func (s *Store) addAudit(tenant, actorID, action, entity, entityID string, meta map[string]any) {
+	name := ""
+	for _, u := range s.users {
+		if u.ID == actorID {
+			name = u.Name
+		}
+	}
+	s.auditLog = append(s.auditLog, domain.AuditEntry{
+		ID: strconv.Itoa(len(s.auditLog) + 1), Actor: name, Action: action, Entity: entity,
+		EntityID: entityID, Meta: meta, CreatedAt: time.Now().UTC(),
+	})
+	s.auditTen = append(s.auditTen, tenant)
 }
 
 // addMove mencatat riwayat stok. Pemanggil memegang s.mu.
@@ -445,6 +462,10 @@ func (s *Store) CreateReturn(_ context.Context, sc store.Scope, txnID, retID str
 	s.retAt[r.ID] = time.Now()
 	s.retOrder[txnID] = append(s.retOrder[txnID], r.ID)
 	s.Audit = append(s.Audit, "return:"+r.ID+":approved_by:"+r.ApprovedBy)
+	s.addAudit(sc.TenantID, r.ApprovedBy, "return.approve", "transaction", txnID, map[string]any{
+		"kind": r.Kind, "amount": r.Amount, "reason": r.Reason,
+		"requested_by": r.RequestedBy, "approved_by": r.ApprovedBy,
+	})
 	return r, nil
 }
 
@@ -496,6 +517,9 @@ func (s *Store) AdjustStock(_ context.Context, sc store.Scope, productID string,
 	s.stock[k] += delta
 	s.addMove(sc.TenantID, sc.BranchID, sc.UserID, productID, delta, "adjustment", "", note)
 	s.Audit = append(s.Audit, "stock.adjust")
+	s.addAudit(sc.TenantID, sc.UserID, "stock.adjust", "product", productID, map[string]any{
+		"delta": delta, "note": note, "balance": s.stock[k],
+	})
 	return s.stock[k], nil
 }
 
@@ -515,6 +539,18 @@ func (s *Store) StockMovements(_ context.Context, sc store.Scope, productID stri
 			}
 		}
 		out = append(out, sm)
+	}
+	return out, nil
+}
+
+func (s *Store) AuditLog(_ context.Context, tenantID string, limit int) ([]domain.AuditEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []domain.AuditEntry{}
+	for i := len(s.auditLog) - 1; i >= 0 && len(out) < limit; i-- {
+		if s.auditTen[i] == tenantID {
+			out = append(out, s.auditLog[i])
+		}
 	}
 	return out, nil
 }

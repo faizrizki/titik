@@ -536,3 +536,45 @@ func TestCashierSeesOnlyOwnTransactions(t *testing.T) {
 		t.Fatalf("transaksi sendiri harus 200: %d", code)
 	}
 }
+
+func TestAuditLog(t *testing.T) {
+	e := setup(t)
+	cashier := e.login("sari@kopisudut.id")
+	mgr := e.login("dimas@kopisudut.id")
+	pid, price := e.firstProduct(cashier)
+	txn := e.pushSale(cashier, pid, price, 2)
+
+	if code, _ := e.do("GET", "/v1/audit", cashier, nil); code != 403 {
+		t.Fatalf("kasir tidak boleh membaca audit: %d", code)
+	}
+	if code, out := e.do("GET", "/v1/audit", mgr, nil); code != 200 || len(out["items"].([]any)) != 0 {
+		t.Fatalf("awalnya kosong: %d %v", code, out)
+	}
+
+	e.do("POST", "/v1/stock/adjustments", mgr, map[string]any{"product_id": pid, "delta": -2, "note": "rusak"})
+	e.do("POST", "/v1/transactions/"+txn+"/returns", cashier, map[string]any{
+		"kind": "partial", "reason": "salah", "manager_pin": "1234",
+		"items": []map[string]any{{"product_id": pid, "qty": 1}}})
+
+	code, out := e.do("GET", "/v1/audit", mgr, nil)
+	items := out["items"].([]any)
+	if code != 200 || len(items) != 2 {
+		t.Fatalf("audit: %d %v", code, out)
+	}
+	first := items[0].(map[string]any)
+	if first["action"] != "return.approve" || first["entity_id"] != txn || first["actor"] == "" ||
+		first["meta"].(map[string]any)["reason"] != "salah" {
+		t.Fatalf("terbaru = retur: %v", first)
+	}
+	second := items[1].(map[string]any)
+	if second["action"] != "stock.adjust" || second["actor"] != "Dimas Prakoso" ||
+		second["meta"].(map[string]any)["note"] != "rusak" {
+		t.Fatalf("stok: %v", second)
+	}
+
+	pw, _ := auth.Hash("rahasia123")
+	e.st.AddUser(domain.User{ID: domain.NewUUID(), TenantID: "99999999-9999-4999-8999-999999999999", BranchID: domain.NewUUID(), Name: "Lain", Email: "lain@toko.id", Role: domain.RoleOwner, PasswordHash: pw})
+	if _, out := e.do("GET", "/v1/audit", e.login("lain@toko.id"), nil); len(out["items"].([]any)) != 0 {
+		t.Fatalf("tenant lain tidak boleh melihat audit: %v", out)
+	}
+}

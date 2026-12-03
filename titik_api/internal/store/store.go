@@ -58,6 +58,9 @@ type Store interface {
 	// StockMovements: riwayat stok cabang, terbaru dulu. productID kosong = semua produk.
 	StockMovements(ctx context.Context, sc Scope, productID string, limit int) ([]domain.StockMovement, error)
 
+	// AuditLog: catatan audit tenant, terbaru dulu.
+	AuditLog(ctx context.Context, tenantID string, limit int) ([]domain.AuditEntry, error)
+
 	// Operasi sinkron. Idempoten per opID: pemanggilan ulang mengembalikan dup=true tanpa efek.
 	ApplySale(ctx context.Context, sc Scope, opID string, s domain.Sale) (dup bool, err error)
 	ApplyShiftOpen(ctx context.Context, sc Scope, opID string, s domain.ShiftOpen) (dup bool, err error)

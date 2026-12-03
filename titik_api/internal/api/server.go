@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/stock", s.authed(s.stock))
 	mux.Handle("POST /v1/stock/adjustments", s.authed(s.adjustStock))
 	mux.Handle("GET /v1/stock/movements", s.authed(s.stockMovements))
+	mux.Handle("GET /v1/audit", s.authed(s.auditLog))
 	mux.Handle("POST /v1/sync/push", s.authed(s.syncPush))
 	mux.Handle("GET /v1/sync/pull", s.authed(s.syncPull))
 	mux.Handle("GET /v1/transactions", s.authed(s.listTransactions))

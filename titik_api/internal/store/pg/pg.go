@@ -836,3 +836,27 @@ func (s *Store) StockMovements(ctx context.Context, sc store.Scope, productID st
 	}
 	return out, rows.Err()
 }
+
+func (s *Store) AuditLog(ctx context.Context, tenantID string, limit int) ([]domain.AuditEntry, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.id::text, COALESCE(u.name,''), a.action, a.entity, a.entity_id, a.meta, a.created_at
+		FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+		WHERE a.tenant_id = $1 ORDER BY a.id DESC LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.AuditEntry{}
+	for rows.Next() {
+		var e domain.AuditEntry
+		var meta []byte
+		if err := rows.Scan(&e.ID, &e.Actor, &e.Action, &e.Entity, &e.EntityID, &meta, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(meta, &e.Meta); err != nil || e.Meta == nil {
+			e.Meta = map[string]any{}
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

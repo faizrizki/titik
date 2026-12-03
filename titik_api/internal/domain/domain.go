@@ -129,6 +129,17 @@ type StockMovement struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// AuditEntry: satu baris audit log tenant (retur disetujui, stok disesuaikan, dst).
+type AuditEntry struct {
+	ID        string         `json:"id"`
+	Actor     string         `json:"actor"`  // nama pelaku
+	Action    string         `json:"action"` // return.approve | stock.adjust
+	Entity    string         `json:"entity"`
+	EntityID  string         `json:"entity_id"`
+	Meta      map[string]any `json:"meta"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
 var ErrInvalid = errors.New("invalid")
 
 func invalid(format string, a ...any) error {

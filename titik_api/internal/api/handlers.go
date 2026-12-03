@@ -299,6 +299,29 @@ func (s *Server) stockMovements(w http.ResponseWriter, r *http.Request, c auth.C
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 
+// auditLog: catatan audit tenant (retur disetujui, stok disesuaikan), terbaru dulu.
+func (s *Server) auditLog(w http.ResponseWriter, r *http.Request, c auth.Claims) {
+	if !domain.Role(c.Role).CanApprove() {
+		writeErr(w, 403, "forbidden", "hanya owner/manajer yang boleh membaca audit log")
+		return
+	}
+	limit := 100
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			writeErr(w, 422, "invalid", "limit harus 1..500")
+			return
+		}
+		limit = n
+	}
+	items, err := s.Store.AuditLog(r.Context(), c.Tenant, limit)
+	if err != nil {
+		s.storeErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
 // ---------- sinkronisasi ----------
 
 type syncOp struct {
