@@ -1,19 +1,50 @@
-# Deploy API demo gratis (Northflank)
+# Menjalankan dan men-deploy API
 
-API berjalan tanpa database (store in-memory + akun demo). Data kembali bersih tiap proses start,
-dan rahasia JWT diacak tiap start, jadi sesi login ikut hilang saat restart.
+Dokumen ini menjelaskan cara menjalankan API sendiri. Demo publik di GitHub Pages
+**tidak memakai API ini**: ia berjalan offline dengan server simulasi di dalam aplikasi.
+API belum di-host publik karena layanan hosting gratis yang dicoba (Render, Northflank, Zeabur)
+meminta kartu atau sudah tutup.
 
-Catatan: paket gratis penyedia hosting sering berubah. Cek syaratnya di northflank.com sebelum mendaftar.
+## Variabel lingkungan
 
-1. Daftar di https://northflank.com (akun GitHub). Kalau pendaftaran meminta kartu, berhenti.
-2. Buat project baru, lalu **Create new -> Service -> Combined** (build + deploy).
-3. **Repository:** hubungkan GitHub, pilih `faizrizki/titik`, branch `main`.
-4. **Build:** tipe Dockerfile, *Dockerfile location* `/titik_api/Dockerfile`, *Build context* `/titik_api`.
-5. **Networking:** port `8080`, protokol HTTP, **publik** (Northflank memberi alamat `https://...code.run`).
-6. **Environment variables (runtime):**
-   - `CORS_ORIGIN` = `https://faizrizki.github.io,http://localhost:3000`
-   - jangan isi `DATABASE_URL` dan `JWT_SECRET`.
-7. **Resources:** pilih ukuran terkecil yang gratis (1 instance).
-8. Cek `https://<alamat>/healthz` (harus `{"status":"ok"}`).
-9. Di GitHub repo: Settings -> Secrets and variables -> Actions -> Variables, buat
-   `DEMO_API_BASE_URL` = `https://<alamat>`, lalu jalankan ulang workflow `pages`.
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `PORT` | `8080` | Port HTTP |
+| `DATABASE_URL` | kosong | DSN PostgreSQL. Kosong = store di memori (data hilang saat restart) |
+| `JWT_SECRET` | kosong | Wajib saat memakai database, min. 32 karakter. Kosong di mode memori = diacak tiap start |
+| `CORS_ORIGIN` | `http://localhost:3000` | Origin yang diizinkan, pisahkan dengan koma |
+| `AUTO_MIGRATE` | `true` | Jalankan migrasi saat start (hanya dengan database) |
+| `SEED_DEMO` | `false` | Isi akun dan katalog demo (hanya dengan database) |
+
+## Opsi 1: lokal tanpa database
+
+```bash
+cd titik_api && go run ./cmd/api      # http://localhost:8080, akun demo otomatis
+curl http://localhost:8080/healthz    # {"status":"ok"}
+```
+
+## Opsi 2: Docker Compose dengan PostgreSQL
+
+```bash
+cd titik_api && docker compose up --build
+```
+
+## Opsi 3: server sendiri (VPS atau PC di rumah)
+
+```bash
+docker build -t titik-api titik_api
+docker run -p 8080:8080 \
+  -e DATABASE_URL='postgres://user:pass@host:5432/titik?sslmode=require' \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e CORS_ORIGIN='https://faizrizki.github.io' \
+  titik-api
+```
+
+Untuk membuka PC sendiri ke internet tanpa membuka port, bisa dipakai Cloudflare Tunnel
+(`cloudflared tunnel --url http://localhost:8080`). API hanya hidup selama PC menyala.
+
+## Menghubungkan demo web ke API
+
+Di GitHub: Settings → Secrets and variables → Actions → Variables, buat `DEMO_API_BASE_URL`
+berisi alamat API (HTTPS), lalu jalankan ulang workflow `pages`. Pastikan `CORS_ORIGIN`
+memuat `https://faizrizki.github.io`. Jika variabel kosong, demo kembali ke mode offline.

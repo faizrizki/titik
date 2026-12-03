@@ -57,6 +57,8 @@ cd titik_mobile && flutter run --dart-define=API_BASE_URL=http://localhost:8080
 # Tanpa --dart-define, aplikasi jalan sepenuhnya offline dengan data demo.
 ```
 
+Cara lain menjalankan API (Docker, server sendiri, tunnel): [titik_api/DEPLOY.md](titik_api/DEPLOY.md).
+
 Di HP Android lewat USB: `adb reverse tcp:8080 tcp:8080`, lalu pakai alamat `http://localhost:8080`.
 
 Akun demo (kata sandi `rahasia123`): `sari@kopisudut.id` (kasir), `dimas@kopisudut.id` (manajer),
@@ -78,7 +80,9 @@ build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terh
 - [x] Aplikasi kasir offline-first, sinkronisasi, shift, void/retur
 - [x] API Go + PostgreSQL, refresh token, retur dengan formula sama dengan aplikasi
 - [x] CI untuk API dan aplikasi
-- [x] Demo web publik: https://faizrizki.github.io/titik/ (offline, data demo)
+- [x] Demo web publik: https://faizrizki.github.io/titik/ (offline, data demo) dan APK demo di Releases
+- [x] Ringkasan penjualan per peran (manajer: hari ini, owner: 7 hari)
+- [ ] API yang di-host publik (layanan gratis tanpa kartu belum ditemukan; lihat [DEPLOY.md](titik_api/DEPLOY.md))
 - [ ] Web admin (laporan, produk, pengguna)
 - [ ] QRIS (Midtrans/Xendit)
 - [ ] Validasi tarif pajak di server, nomor transaksi unik lintas perangkat
