@@ -64,26 +64,26 @@ class _ReportScreenState extends State<ReportScreen> {
               style: const TextStyle(color: TK.mut, fontSize: 13),
             ),
             gap8,
-            _NetCard(r),
+            ReportNetCard(r),
             gap12,
             Row(children: [
-              Expanded(child: _Stat('Transaksi', '${r.txnCount}')),
+              Expanded(child: ReportStat('Transaksi', '${r.txnCount}')),
               const SizedBox(width: 10),
-              Expanded(child: _Stat('Rata-rata', rupiah(r.average))),
+              Expanded(child: ReportStat('Rata-rata', rupiah(r.average))),
               const SizedBox(width: 10),
-              Expanded(child: _Stat('Item terjual', '${r.itemsSold}')),
+              Expanded(child: ReportStat('Item terjual', '${r.itemsSold}')),
             ]),
             gap16,
             const Cap('Metode pembayaran'),
-            _MethodCard(r),
+            ReportMethodCard(r),
             if (range == ReportRange.week) ...[
               gap16,
               const Cap('Penjualan bersih per hari'),
-              _DailyChart(r),
+              ReportDailyChart(r),
             ],
             gap16,
             const Cap('Produk terlaris'),
-            _TopProducts(r),
+            ReportTopProducts(r),
             gap16,
             Text(
               isOwner
@@ -98,8 +98,8 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 }
 
-class _NetCard extends StatelessWidget {
-  const _NetCard(this.r);
+class ReportNetCard extends StatelessWidget {
+  const ReportNetCard(this.r, {super.key});
   final SalesReport r;
   @override
   Widget build(BuildContext context) => TkCard(
@@ -118,8 +118,8 @@ class _NetCard extends StatelessWidget {
       );
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat(this.label, this.value);
+class ReportStat extends StatelessWidget {
+  const ReportStat(this.label, this.value, {super.key});
   final String label;
   final String value;
   @override
@@ -138,8 +138,8 @@ class _Stat extends StatelessWidget {
       );
 }
 
-class _MethodCard extends StatelessWidget {
-  const _MethodCard(this.r);
+class ReportMethodCard extends StatelessWidget {
+  const ReportMethodCard(this.r, {super.key});
   final SalesReport r;
   @override
   Widget build(BuildContext context) {
@@ -170,44 +170,61 @@ class _MethodCard extends StatelessWidget {
   }
 }
 
-class _DailyChart extends StatelessWidget {
-  const _DailyChart(this.r);
+class ReportDailyChart extends StatelessWidget {
+  const ReportDailyChart(this.r, {super.key});
   final SalesReport r;
   static const _hariPendek = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
   @override
   Widget build(BuildContext context) {
     final maxV = r.daily.fold<int>(0, (m, d) => d.net > m ? d.net : m);
+    final n = r.daily.length;
+    final dense = n > 10; // 30 hari: tanpa angka per batang, label tanggal berselang
     return TkCard(
       child: SizedBox(
         height: 150,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            for (final d in r.daily)
-              Expanded(
-                child: Semantics(
-                  label: '${tanggal(d.day)}: ${rupiah(d.net)}, ${d.txnCount} transaksi',
-                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    Text(d.net <= 0 ? '' : _short(d.net),
-                        style: const TextStyle(fontSize: 10, color: TK.mut)),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: 22,
-                      height: maxV == 0 ? 2 : (d.net <= 0 ? 2 : 90 * d.net / maxV),
-                      decoration: BoxDecoration(
-                        color: d.day == r.daily.last.day ? TK.g : const Color(0xFF7FB8A4),
-                        borderRadius: BorderRadius.circular(4),
+        child: LayoutBuilder(builder: (context, c) {
+          final barW = (c.maxWidth / n * 0.62).clamp(3.0, 22.0);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var i = 0; i < n; i++)
+                Expanded(
+                  child: Semantics(
+                    label:
+                        '${tanggal(r.daily[i].day)}: ${rupiah(r.daily[i].net)}, ${r.daily[i].txnCount} transaksi',
+                    child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      if (!dense)
+                        Text(r.daily[i].net <= 0 ? '' : _short(r.daily[i].net),
+                            style: const TextStyle(fontSize: 10, color: TK.mut)),
+                      const SizedBox(height: 4),
+                      Container(
+                        width: barW,
+                        height: maxV == 0 || r.daily[i].net <= 0 ? 2 : 90 * r.daily[i].net / maxV,
+                        decoration: BoxDecoration(
+                          color: i == n - 1 ? TK.g : const Color(0xFF7FB8A4),
+                          borderRadius: BorderRadius.circular(barW < 8 ? 2 : 4),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(_hariPendek[d.day.weekday - 1],
-                        style: const TextStyle(fontSize: 11, color: TK.mut)),
-                  ]),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        height: 14,
+                        child: dense
+                            ? (i % 5 == 0 || i == n - 1
+                                ? OverflowBox(
+                                    maxWidth: 40,
+                                    child: Text('${r.daily[i].day.day}',
+                                        style: const TextStyle(fontSize: 10, color: TK.mut)))
+                                : null)
+                            : Text(_hariPendek[r.daily[i].day.weekday - 1],
+                                style: const TextStyle(fontSize: 11, color: TK.mut)),
+                      ),
+                    ]),
+                  ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          );
+        }),
       ),
     );
   }
@@ -219,8 +236,8 @@ class _DailyChart extends StatelessWidget {
   }
 }
 
-class _TopProducts extends StatelessWidget {
-  const _TopProducts(this.r);
+class ReportTopProducts extends StatelessWidget {
+  const ReportTopProducts(this.r, {super.key});
   final SalesReport r;
   @override
   Widget build(BuildContext context) {

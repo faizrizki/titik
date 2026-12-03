@@ -61,6 +61,7 @@ class AppState extends ChangeNotifier {
 
   /// Bila diisi, void/retur disetujui online: PIN manajer diverifikasi server.
   ReturnApi? returns;
+  CatalogAdminApi? catalogAdmin;
   SyncService? sync;
 
   // ---------- data (hidrasi dari database lokal) ----------
@@ -949,6 +950,88 @@ class AppState extends ChangeNotifier {
     }
     await store.apply(ops);
     if (page.nextCursor != null) cursors[kind] = page.nextCursor!;
+    _recomputeStock();
+    notifyListeners();
+  }
+
+  // ---------- kelola katalog (owner/manajer) ----------
+
+  bool get canManageCatalog => role == 'owner' || role == 'manager';
+
+  CatalogAdminApi _admin() {
+    if (!canManageCatalog) {
+      throw const BusinessRuleException('Hanya owner dan manajer yang boleh mengubah katalog.');
+    }
+    final a = catalogAdmin;
+    if (a == null) throw const BusinessRuleException('Kelola katalog belum tersedia.');
+    return a;
+  }
+
+  /// Terapkan hasil server ke database lokal saat itu juga, tanpa menunggu sinkronisasi
+  /// berikutnya (kursor yang sama kemudian membawa data yang sama, idempoten).
+  Future<void> _putProduct(Product p, {int? stock}) async {
+    final name = _categories[p.categoryId]?.name;
+    final q = name != null && name.isNotEmpty ? p.copyWith(category: name) : p;
+    _products[q.id] = q;
+    final ops = [Op.put(T.products, q.id, q.toJson())];
+    if (stock != null) {
+      _serverStock[q.id] = stock;
+      ops.add(Op.put(T.stock, q.id, {'productId': q.id, 'balance': stock}));
+    }
+    await store.apply(ops);
+    _recomputeStock();
+    notifyListeners();
+  }
+
+  String _categoryName(String categoryId) =>
+      _categories[categoryId]?.name ??
+      products.where((p) => p.categoryId == categoryId).map((p) => p.category).firstOrNull ??
+      '';
+
+  Future<Product> createProduct({
+    required String sku,
+    required String name,
+    required String categoryId,
+    String? categoryName,
+    required int price,
+    int initialStock = 0,
+  }) async {
+    final api = _admin();
+    final p = await api.createProduct(
+        sku: sku,
+        name: name,
+        categoryId: categoryId,
+        categoryName: categoryName ?? _categoryName(categoryId),
+        price: price,
+        initialStock: initialStock);
+    await _putProduct(p, stock: initialStock);
+    return p;
+  }
+
+  Future<Product> updateProduct(
+    String id, {
+    required String name,
+    required String categoryId,
+    String? categoryName,
+    required int price,
+  }) async {
+    final api = _admin();
+    final p = await api.updateProduct(id,
+        name: name,
+        categoryId: categoryId,
+        categoryName: categoryName ?? _categoryName(categoryId),
+        price: price);
+    await _putProduct(p);
+    return p;
+  }
+
+  Future<void> deactivateProduct(String id) async {
+    final api = _admin();
+    await api.deactivateProduct(id);
+    _products.remove(id);
+    cart.remove(id);
+    lineDiscounts.remove(id);
+    await store.apply([Op.del(T.products, id)]);
     _recomputeStock();
     notifyListeners();
   }

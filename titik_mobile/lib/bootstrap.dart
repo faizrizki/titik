@@ -47,20 +47,23 @@ Future<void> bootstrap() async {
     };
     state
       ..auth = demo
-      ..gateway = demo;
+      ..gateway = demo
+      ..catalogAdmin = demo;
   } else {
     final http = TitikApiBackend(baseUrl: apiBaseUrl, tokens: tokens);
     api = http;
     state
       ..auth = http
       ..gateway = http
-      ..returns = http;
+      ..returns = http
+      ..catalogAdmin = http;
   }
 
   await state.init();
   if (AppState.demoMode) {
     final demo = api as DemoBackend;
     demo.registerSynced(state.txns, state.shifts, state.refunds);
+    demo.registerCatalog(state.products);
   }
   final sync = SyncService(state: state, api: api, probe: PlatformConnectivity());
   state.sync = sync;

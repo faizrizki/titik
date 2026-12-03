@@ -16,7 +16,7 @@ Flutter menyimpan semuanya di perangkat, lalu menyinkronkan ke API Go begitu jar
 
 **Coba di Android:** unduh APK demo dari [Releases](https://github.com/faizrizki/titik/releases/tag/v1.0.0-demo) (`titik-demo-arm64.apk` untuk HP modern). Berjalan offline, tanpa server. Di layar login ada tombol sekali ketuk untuk peran Kasir, Manajer, dan Owner.
 
-Web admin belum dibuat. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
+**Web admin** (owner dan manajer): Profil → Admin. Dasbor penjualan dengan rentang tanggal bebas dan kelola produk (tambah, ubah, nonaktifkan). Tata letak menyesuaikan layar: menu samping di desktop, menu bawah di HP. QRIS belum didukung server (aplikasi menampilkan pesan yang jelas).
 
 ## Tampilan
 
@@ -25,6 +25,13 @@ Web admin belum dibuat. QRIS belum didukung server (aplikasi menampilkan pesan y
   <img src="docs/screenshots/katalog.png" width="200" alt="Katalog produk">
   <img src="docs/screenshots/profil.png" width="200" alt="Profil dan menu manajemen">
   <img src="docs/screenshots/ringkasan-owner.png" width="200" alt="Ringkasan penjualan 7 hari (owner)">
+</p>
+
+Web admin (desktop):
+
+<p>
+  <img src="docs/screenshots/admin-dasbor.png" width="420" alt="Dasbor admin">
+  <img src="docs/screenshots/admin-produk.png" width="420" alt="Kelola produk">
 </p>
 
 ## Yang menarik secara teknis
@@ -83,7 +90,8 @@ build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terh
 - [x] Demo web publik: https://faizrizki.github.io/titik/ (offline, data demo) dan APK demo di Releases
 - [x] Ringkasan penjualan per peran (manajer: hari ini, owner: 7 hari)
 - [ ] API yang di-host publik (layanan gratis tanpa kartu belum ditemukan; lihat [DEPLOY.md](titik_api/DEPLOY.md))
-- [ ] Web admin (laporan, produk, pengguna)
+- [x] Web admin: dasbor penjualan dan kelola produk (di aplikasi yang sama, jalan di demo offline)
+- [ ] Web admin: transaksi dengan filter dan ekspor CSV, tim dan akses
 - [ ] QRIS (Midtrans/Xendit)
 - [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas), nomor transaksi unik lintas perangkat
 

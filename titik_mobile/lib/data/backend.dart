@@ -54,6 +54,30 @@ abstract class SyncApi {
   Future<ChangePage> changes(String kind, String? cursor, {int limit = 200});
 }
 
+/// Kelola katalog (owner/manajer). Server menolak peran lain dengan 403.
+/// Perubahan sampai ke kasir lewat sinkronisasi biasa (kursor produk).
+abstract class CatalogAdminApi {
+  Future<Product> createProduct({
+    required String sku,
+    required String name,
+    required String categoryId,
+    required String categoryName,
+    required int price,
+    int initialStock = 0,
+  });
+
+  Future<Product> updateProduct(
+    String id, {
+    required String name,
+    required String categoryId,
+    required String categoryName,
+    required int price,
+  });
+
+  /// Nonaktif = hilang dari katalog kasir; transaksi lama tetap utuh.
+  Future<void> deactivateProduct(String id);
+}
+
 abstract class AuthApi {
   Future<(Session, AuthTokens)> login(String email, String password);
   Future<AuthTokens> refresh(String refreshToken);

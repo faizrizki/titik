@@ -255,4 +255,60 @@ void main() {
       expect(sent, 'r9');
     });
   });
+
+  group('kelola katalog', () {
+    test('createProduct mengirim POST /v1/products dengan kategori berupa nama', () async {
+      final a = api(MockClient((r) async {
+        expect((r.method, r.url.path), ('POST', '/v1/products'));
+        expect(r.headers['authorization'], 'Bearer tok');
+        expect(jsonDecode(r.body), {
+          'sku': 'KOP-9',
+          'name': 'Kopi',
+          'category': 'Kopi',
+          'price': 12000,
+          'initial_stock': 7,
+        });
+        return http.Response(
+            jsonEncode({
+              'id': 'p-1', 'sku': 'KOP-9', 'name': 'Kopi', 'category': 'Kopi',
+              'price': 12000, 'active': true, 'rev': 5
+            }),
+            201);
+      }));
+      final p = await a.createProduct(
+          sku: ' KOP-9 ', name: ' Kopi ', categoryId: '', categoryName: 'Kopi', price: 12000,
+          initialStock: 7);
+      expect((p.id, p.sku, p.category, p.price), ('p-1', 'KOP-9', 'Kopi', 12000));
+    });
+
+    test('updateProduct dan deactivateProduct memakai PATCH /v1/products/{id}', () async {
+      final bodies = <Map>[];
+      final a = api(MockClient((r) async {
+        expect((r.method, r.url.path), ('PATCH', '/v1/products/p-1'));
+        bodies.add(jsonDecode(r.body) as Map);
+        return http.Response(
+            jsonEncode({
+              'id': 'p-1', 'sku': 'KOP-9', 'name': 'Baru', 'category': 'Kopi',
+              'price': 13000, 'active': bodies.last['active'] != false, 'rev': 6
+            }),
+            200);
+      }));
+      final p = await a.updateProduct('p-1',
+          name: 'Baru', categoryId: '', categoryName: 'Kopi', price: 13000);
+      expect((p.name, p.price), ('Baru', 13000));
+      await a.deactivateProduct('p-1');
+      expect(bodies[0], {'name': 'Baru', 'category': 'Kopi', 'price': 13000});
+      expect(bodies[1], {'active': false});
+    });
+
+    test('403 dari server menjadi galat permanen dengan pesan server', () async {
+      final a = api(MockClient((r) async => http.Response(
+          jsonEncode({'error': {'code': 'forbidden', 'message': 'hanya owner/manajer'}}), 403)));
+      await expectLater(
+          a.createProduct(sku: 'X', name: 'X', categoryId: '', categoryName: '', price: 1),
+          throwsA(isA<SyncException>()
+              .having((e) => e.permanent, 'permanent', true)
+              .having((e) => e.message, 'message', 'hanya owner/manajer')));
+    });
+  });
 }

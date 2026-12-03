@@ -23,7 +23,8 @@ import 'models.dart';
 /// Retur: POST /v1/transactions/{id}/returns (online; PIN diverifikasi server).
 /// Profil: GET /v1/profile (nama usaha, cabang, pajak) saat login.
 /// Belum didukung server: QRIS.
-class TitikApiBackend implements SyncApi, AuthApi, PaymentGateway, ReturnApi {
+class TitikApiBackend
+    implements SyncApi, AuthApi, PaymentGateway, ReturnApi, CatalogAdminApi {
   TitikApiBackend({required this.baseUrl, required this.tokens, http.Client? client})
       : _c = client ?? http.Client();
 
@@ -320,6 +321,57 @@ class TitikApiBackend implements SyncApi, AuthApi, PaymentGateway, ReturnApi {
         // Kategori ikut di dalam produk; harga ikut di dalam produk.
         return const ChangePage();
     }
+  }
+
+  // ---------- kelola katalog ----------
+
+  Product _productOf(Map<String, dynamic> j) => Product(
+        id: j['id'] as String,
+        sku: (j['sku'] as String?) ?? '',
+        name: j['name'] as String,
+        category: (j['category'] as String?) ?? '',
+        price: (j['price'] as num).toInt(),
+      );
+
+  @override
+  Future<Product> createProduct({
+    required String sku,
+    required String name,
+    required String categoryId,
+    required String categoryName,
+    required int price,
+    int initialStock = 0,
+  }) async {
+    final r = await _send((h) => _c.post(_u('/v1/products'),
+        headers: h,
+        body: jsonEncode({
+          'sku': sku.trim(),
+          'name': name.trim(),
+          'category': categoryName,
+          'price': price,
+          'initial_stock': initialStock,
+        })));
+    return _productOf(_json(r));
+  }
+
+  @override
+  Future<Product> updateProduct(
+    String id, {
+    required String name,
+    required String categoryId,
+    required String categoryName,
+    required int price,
+  }) async {
+    final r = await _send((h) => _c.patch(_u('/v1/products/$id'),
+        headers: h,
+        body: jsonEncode({'name': name.trim(), 'category': categoryName, 'price': price})));
+    return _productOf(_json(r));
+  }
+
+  @override
+  Future<void> deactivateProduct(String id) async {
+    await _send((h) => _c.patch(_u('/v1/products/$id'),
+        headers: h, body: jsonEncode({'active': false})));
   }
 
   // ---------- retur ----------

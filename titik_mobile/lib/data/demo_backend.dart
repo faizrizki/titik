@@ -13,7 +13,7 @@ import 'models.dart';
 /// negatif, verifikasi total (BR-11), dan webhook QRIS bertanda tangan (BR-10).
 ///
 /// Dipakai bila `API_BASE_URL` tidak diisi. Bukan pengganti backend sungguhan.
-class DemoBackend implements SyncApi, AuthApi, PaymentGateway {
+class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
   DemoBackend({DateTime Function()? now, this.autoPayAfter = const Duration(seconds: 8)})
       : _now = now ?? DateTime.now {
     _seed();
@@ -103,6 +103,87 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway {
     for (final r in refundList) {
       refunds[r.uuid] = r.toJson();
     }
+  }
+
+  /// Setelah halaman dimuat ulang server simulasi kembali ke katalog awal, padahal admin
+  /// mungkin sudah mengubah katalog di peramban ini. Samakan server dengan data lokal.
+  void registerCatalog(Iterable<Product> local) {
+    if (local.isEmpty) return;
+    final keep = {for (final p in local) p.id};
+    for (final id in _prods.keys.toList()) {
+      if (!keep.contains(id)) deleteProduct(id);
+    }
+    for (final p in local) {
+      _prods[p.id] = (++_version, p);
+      if (_priceVersion[p.id]?.$2 != p.price) _priceVersion[p.id] = (_version, p.price);
+      serverStock.putIfAbsent(p.id, () => 0);
+    }
+  }
+
+  // ===== CatalogAdminApi =====
+  @override
+  Future<Product> createProduct({
+    required String sku,
+    required String name,
+    required String categoryId,
+    required String categoryName,
+    required int price,
+    int initialStock = 0,
+  }) async {
+    _gate();
+    final code = sku.trim();
+    if (code.isEmpty || name.trim().isEmpty || price < 0 || initialStock < 0) {
+      throw const SyncException('SKU dan nama wajib; harga dan stok tidak boleh negatif.',
+          permanent: true, status: 422);
+    }
+    if (_prods.values.any((e) => e.$2.sku.toLowerCase() == code.toLowerCase())) {
+      throw SyncException('SKU "$code" sudah dipakai produk lain.', permanent: true, status: 409);
+    }
+    final id = 'p-${_now().microsecondsSinceEpoch.toRadixString(36)}';
+    final p = Product(
+        id: id,
+        sku: code,
+        name: name.trim(),
+        category: categoryName,
+        categoryId: categoryId,
+        price: price);
+    _prods[id] = (++_version, p);
+    serverStock[id] = initialStock;
+    _stockVersion[id] = ++_version;
+    return p;
+  }
+
+  @override
+  Future<Product> updateProduct(
+    String id, {
+    required String name,
+    required String categoryId,
+    required String categoryName,
+    required int price,
+  }) async {
+    _gate();
+    final cur = _prods[id];
+    if (cur == null) {
+      throw const SyncException('Produk tidak ditemukan.', permanent: true, status: 404);
+    }
+    if (name.trim().isEmpty || price < 0) {
+      throw const SyncException('Nama wajib dan harga tidak boleh negatif.',
+          permanent: true, status: 422);
+    }
+    final p = cur.$2.copyWith(
+        name: name.trim(), category: categoryName, categoryId: categoryId, price: price);
+    _prods[id] = (++_version, p);
+    if (cur.$2.price != price) _priceVersion[id] = (_version, price);
+    return p;
+  }
+
+  @override
+  Future<void> deactivateProduct(String id) async {
+    _gate();
+    if (!_prods.containsKey(id)) {
+      throw const SyncException('Produk tidak ditemukan.', permanent: true, status: 404);
+    }
+    deleteProduct(id);
   }
 
   // ---- ubah katalog di sisi server (dipakai tes) ----

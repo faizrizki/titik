@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'core/theme.dart';
 import 'data/models.dart';
+import 'features/admin_screens.dart';
 import 'features/auth_screens.dart';
 import 'features/catalog_screens.dart';
 import 'features/history_screens.dart';
@@ -30,6 +31,7 @@ class Routes {
   static const closeShift = '/tutup-shift';
   static const shiftDone = '/shift-selesai';
   static const report = '/ringkasan';
+  static const admin = '/admin';
 }
 
 class TitikApp extends StatelessWidget {
@@ -64,6 +66,7 @@ class TitikApp extends StatelessWidget {
           Routes.closeShift => const CloseShiftScreen(),
           Routes.shiftDone => const ShiftDoneScreen(),
           Routes.report => const ReportScreen(),
+          Routes.admin => const AdminScreen(),
           _ => const SplashScreen(),
         };
         return MaterialPageRoute(builder: (_) => page, settings: settings);

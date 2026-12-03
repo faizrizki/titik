@@ -107,6 +107,13 @@ class ProfileScreen extends StatelessWidget {
                     value: s.role == 'owner' ? 'Hari ini dan 7 hari' : 'Hari ini',
                     onTap: () => Navigator.pushNamed(context, Routes.report)),
               ),
+              gap8,
+              TkCard(
+                padding: EdgeInsets.zero,
+                child: _MenuRow(Icons.space_dashboard_outlined, 'Admin',
+                    value: 'Dasbor dan produk',
+                    onTap: () => Navigator.pushNamed(context, Routes.admin)),
+              ),
             ],
             gap16,
             const Cap('Shift'),

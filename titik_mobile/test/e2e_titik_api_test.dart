@@ -186,4 +186,51 @@ void main() {
     expect(refunded, t.total, reason: 'retur kumulatif tepat sama dengan total');
     expect(state.txnByUuid(t.uuid)!.refunded, t.total);
   }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('kelola katalog: manajer membuat, mengubah, menonaktifkan; kasir ditolak', () async {
+    HttpOverrides.global = null;
+    Future<(AppState, TitikApiBackend, SyncService)> device(String email) async {
+      final tokens = MemoryTokenStore();
+      final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+      final state = AppState(store: MemoryStore(), tokens: tokens)
+        ..auth = api
+        ..catalogAdmin = api;
+      await state.init();
+      final sync = SyncService(
+          state: state, api: api, probe: ManualConnectivity(true), periodic: const Duration(days: 1));
+      state.sync = sync;
+      await state.login(email, 'rahasia123');
+      await sync.syncNow(force: true);
+      return (state, api, sync);
+    }
+
+    final (mgr, _, _) = await device('dimas@kopisudut.id');
+    final (cashier, _, cashierSync) = await device('sari@kopisudut.id');
+
+    final sku = 'E2E-${DateTime.now().millisecondsSinceEpoch}';
+    final p = await mgr.createProduct(
+        sku: sku, name: 'Produk e2e', categoryId: '', categoryName: 'Kopi', price: 9000,
+        initialStock: 4);
+    await cashierSync.syncNow(force: true);
+    expect(cashier.maybeProduct(p.id)?.price, 9000);
+    expect(cashier.stock[p.id], 4);
+
+    await mgr.updateProduct(p.id, name: 'Produk e2e 2', categoryId: '', categoryName: 'Kopi', price: 9500);
+    await cashierSync.syncNow(force: true);
+    expect(cashier.maybeProduct(p.id)?.name, 'Produk e2e 2');
+    expect(cashier.maybeProduct(p.id)?.price, 9500);
+
+    await expectLater(
+        mgr.createProduct(sku: sku, name: 'Kembar', categoryId: '', categoryName: '', price: 1),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 409)));
+
+    await mgr.deactivateProduct(p.id);
+    await cashierSync.syncNow(force: true);
+    expect(cashier.maybeProduct(p.id), isNull);
+
+    // Kasir ditolak oleh aplikasi (dan server akan menolak dengan 403 bila dipaksa).
+    await expectLater(
+        cashier.createProduct(sku: 'Z', name: 'Z', categoryId: '', price: 1),
+        throwsA(isA<BusinessRuleException>()));
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
 }

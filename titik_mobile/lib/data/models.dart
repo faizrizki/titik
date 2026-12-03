@@ -45,12 +45,12 @@ class Product {
   final String? imageUrl;
   final int minStock;
 
-  Product copyWith({String? category, int? price}) => Product(
+  Product copyWith({String? name, String? category, String? categoryId, int? price}) => Product(
         id: id,
         sku: sku,
-        name: name,
+        name: name ?? this.name,
         category: category ?? this.category,
-        categoryId: categoryId,
+        categoryId: categoryId ?? this.categoryId,
         price: price ?? this.price,
         barcode: barcode,
         imageUrl: imageUrl,
