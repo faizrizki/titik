@@ -85,7 +85,7 @@ build image Docker, `flutter analyze`, `flutter test`, dan tes e2e aplikasi terh
 - [ ] API yang di-host publik (layanan gratis tanpa kartu belum ditemukan; lihat [DEPLOY.md](titik_api/DEPLOY.md))
 - [ ] Web admin (laporan, produk, pengguna)
 - [ ] QRIS (Midtrans/Xendit)
-- [ ] Validasi tarif pajak di server, nomor transaksi unik lintas perangkat
+- [ ] Validasi pajak sesuai tarif tenant di server (sekarang hanya batas atas), nomor transaksi unik lintas perangkat
 
 ## Lisensi
 
