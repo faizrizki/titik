@@ -37,8 +37,8 @@ jobs:
             *) echo "::error::Variabel API_BASE_URL wajib diisi dan berawalan https://"; exit 1 ;;
           esac
 
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "17" }
       - uses: subosito/flutter-action@v2
         with:
@@ -82,7 +82,7 @@ jobs:
         if: always()
         run: rm -f android/app/release.jks android/key.properties
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: titik-mobile-${{ github.run_number }}
           path: |

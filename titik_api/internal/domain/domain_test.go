@@ -143,10 +143,11 @@ func TestPlanReturnRulesAfterPartial(t *testing.T) {
 
 func TestSaleValidationDiscountAndTax(t *testing.T) {
 	cases := map[string]func(*Sale){
-		"diskon item negatif":        func(s *Sale) { s.Lines[0].LineDiscount = -1 },
-		"diskon item > nilai baris":  func(s *Sale) { s.Lines[0].LineDiscount = 999999 },
-		"diskon item > total diskon": func(s *Sale) { s.Lines[0].LineDiscount = 5000; s.Discount = 1000 },
-		"pajak negatif":              func(s *Sale) { s.Tax = -1 },
+		"diskon item negatif":            func(s *Sale) { s.Lines[0].LineDiscount = -1 },
+		"diskon item > nilai baris":      func(s *Sale) { s.Lines[0].LineDiscount = 999999 },
+		"diskon item > total diskon":     func(s *Sale) { s.Lines[0].LineDiscount = 5000; s.Discount = 1000 },
+		"pajak negatif":                  func(s *Sale) { s.Tax = -1 },
+		"pajak melebihi nilai transaksi": func(s *Sale) { s.Tax = s.Subtotal() - s.Discount + 1 },
 	}
 	for name, mut := range cases {
 		s := validSale()

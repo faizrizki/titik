@@ -172,6 +172,10 @@ func (s Sale) Validate() error {
 	if s.Tax < 0 {
 		return invalid("pajak tidak boleh negatif")
 	}
+	// Batas wajar tanpa mengetahui tarif tenant: pajak tidak melebihi dasar pengenaan (tarif 100%).
+	if s.Tax > s.Subtotal()-s.Discount {
+		return invalid("pajak (%d) melebihi nilai transaksi setelah diskon (%d)", s.Tax, s.Subtotal()-s.Discount)
+	}
 	if s.Method == Cash && s.Paid < s.Total() {
 		return invalid("uang diterima (%d) kurang dari total (%d)", s.Paid, s.Total())
 	}
