@@ -79,6 +79,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('PENJUALAN BERSIH PER HARI'), findsOneWidget);
     expect(find.textContaining('Owner melihat hingga 7 hari'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Bagikan sebagai PDF'), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Bagikan sebagai PDF'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

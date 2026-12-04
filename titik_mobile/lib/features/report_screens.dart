@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 
 import '../core/format.dart';
 import '../core/report.dart';
+import '../core/report_pdf.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import '../data/app_state.dart';
@@ -20,6 +22,28 @@ class ReportScreen extends StatefulWidget {
 
 class _ReportScreenState extends State<ReportScreen> {
   ReportRange _range = ReportRange.today;
+
+  Future<void> _sharePdf(AppState s, SalesReport r) async {
+    final msg = ScaffoldMessenger.of(context);
+    try {
+      final now = s.now();
+      final bytes = await buildReportPdf(
+        r,
+        business: s.businessName,
+        branch: s.branch,
+        preparedBy: s.session?.name ?? '-',
+        generatedAt: now,
+        note: AppState.demoMode || !s.canReadAllSales
+            ? 'Dihitung dari data di perangkat ini.'
+            : 'Dihitung dari transaksi semua perangkat yang sudah tersinkron.',
+      );
+      final d = r.from;
+      final stamp = '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
+      await Printing.sharePdf(bytes: bytes, filename: 'laporan-penjualan-$stamp.pdf');
+    } catch (e) {
+      msg.showSnackBar(SnackBar(content: Text('Gagal membuat PDF: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +108,11 @@ class _ReportScreenState extends State<ReportScreen> {
             gap16,
             const Cap('Produk terlaris'),
             ReportTopProducts(r),
+            gap16,
+            TkButton('Bagikan sebagai PDF',
+                icon: Icons.picture_as_pdf_outlined,
+                kind: BtnKind.outline,
+                onPressed: () => _sharePdf(s, r)),
             gap16,
             Text(
               '${AppState.demoMode || !s.canReadAllSales ? 'Dihitung dari data di perangkat ini.' : 'Dihitung dari transaksi semua perangkat yang sudah tersinkron.'} '
