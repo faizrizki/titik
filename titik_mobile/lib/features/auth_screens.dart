@@ -293,7 +293,7 @@ class OpenShiftScreen extends StatefulWidget {
 }
 
 class _OpenShiftScreenState extends State<OpenShiftScreen> {
-  final _cash = TextEditingController(text: '200000');
+  final _cash = TextEditingController(text: '200.000');
   bool _busy = false;
 
   Future<void> _start(int amount) async {
@@ -354,7 +354,7 @@ class _OpenShiftScreenState extends State<OpenShiftScreen> {
             label: 'Kas awal di laci',
             controller: _cash,
             prefix: 'Rp ',
-            digitsOnly: true,
+            thousands: true,
             keyboard: TextInputType.number,
             onChanged: (_) => setState(() {}),
           ),

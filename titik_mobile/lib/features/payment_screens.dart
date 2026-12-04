@@ -100,7 +100,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final sel = received == amount && received > 0;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _recv.text = '$amount'),
+        onTap: () => setState(() => _recv.text = groupThousands(amount)),
         child: Container(
           height: 44,
           alignment: Alignment.center,
@@ -194,7 +194,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
               label: 'Uang diterima',
               controller: _recv,
               prefix: 'Rp ',
-              digitsOnly: true,
+              thousands: true,
               keyboard: TextInputType.number,
               onChanged: (_) => setState(() {}),
             ),

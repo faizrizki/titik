@@ -711,7 +711,7 @@ class _CloseShiftScreenState extends State<CloseShiftScreen> {
             label: 'Kas akhir fisik',
             controller: _phys,
             prefix: 'Rp ',
-            digitsOnly: true,
+            thousands: true,
             keyboard: TextInputType.number,
             onChanged: (_) => setState(() {}),
           ),
