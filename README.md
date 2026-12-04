@@ -37,6 +37,17 @@ Web admin (desktop):
   <img src="docs/screenshots/admin-tim.png" width="420" alt="Tim: owner mengelola akun anggota">
 </p>
 
+### Mode server: kasir offline lalu sinkron, owner kelola tim
+
+Rekaman layar aplikasi yang terhubung ke API (bukan demo offline). Kiri: kasir menjual saat internet
+diputus, transaksi menunggu sinkron, lalu terkirim otomatis. Kanan: owner melihat dasbor dan menambah
+anggota tim dengan kata sandi sementara.
+
+<p align="center">
+  <img src="docs/screenshots/alur-kasir.gif" width="300" alt="Kasir menjual offline lalu sinkron otomatis">
+  <img src="docs/screenshots/alur-admin-tim.gif" width="300" alt="Owner melihat dasbor dan menambah anggota tim">
+</p>
+
 ## Yang menarik secara teknis
 
 - **Offline-first.** Setiap aksi (buka shift, bayar, tutup shift) ditulis ke antrean *outbox* lokal
@@ -66,6 +77,24 @@ cd titik_api && go run ./cmd/api
 cd titik_mobile && flutter run --dart-define=API_BASE_URL=http://localhost:8080
 # Tanpa --dart-define, aplikasi jalan sepenuhnya offline dengan data demo.
 ```
+
+### Demo mode server dari laptop (3 perintah)
+
+Demo live di GitHub Pages berjalan offline. Untuk mencoba alur server yang lengkap (sinkron,
+dasbor lintas perangkat, tim dan hak akses), jalankan di laptop. Tanpa hosting dan tanpa biaya:
+
+```bash
+# 1) API di http://localhost:8080 (data di memori, akun demo otomatis)
+cd titik_api && go run ./cmd/api
+
+# 2) Aplikasi web di port 3000, terhubung ke API (buka http://localhost:3000)
+cd titik_mobile && flutter run -d chrome --web-port 3000 --dart-define=API_BASE_URL=http://localhost:8080
+```
+
+Port web harus **3000** karena itu asal (CORS) yang diizinkan API secara bawaan; untuk port lain set
+`CORS_ORIGIN`. Masuk dengan `sari@kopisudut.id` (kasir) atau `owner@kopisudut.id`, kata sandi
+`rahasia123`. Data hilang saat API dihentikan. Coba matikan jaringan (DevTools, Network, Offline)
+lalu bayar: transaksi masuk antrean dan terkirim saat jaringan kembali.
 
 Cara lain menjalankan API (Docker, server sendiri, tunnel): [titik_api/DEPLOY.md](titik_api/DEPLOY.md).
 
