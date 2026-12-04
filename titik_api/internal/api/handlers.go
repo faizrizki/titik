@@ -40,10 +40,12 @@ type userView struct {
 	Role     domain.Role `json:"role"`
 	TenantID string      `json:"tenant_id"`
 	BranchID string      `json:"branch_id"`
+	// MustChangePassword: kata sandi masih sementara; klien meminta penggantian.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 func viewOf(u domain.User) userView {
-	return userView{u.ID, u.Name, u.Email, u.Role, u.TenantID, u.BranchID}
+	return userView{u.ID, u.Name, u.Email, u.Role, u.TenantID, u.BranchID, u.MustChangePassword}
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {

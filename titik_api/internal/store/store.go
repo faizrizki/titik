@@ -38,6 +38,18 @@ type Store interface {
 	RevokeRefresh(ctx context.Context, tokenHash string) error
 	RevokeUserRefresh(ctx context.Context, userID string) error
 
+	// Tim: pengelolaan akun oleh owner. Semua perubahan tercatat di audit log dalam
+	// transaksi yang sama. ListUsers menyertakan akun nonaktif, urut nama.
+	ListUsers(ctx context.Context, tenantID string) ([]domain.User, error)
+	// CreateUser: ErrConflict bila email sudah dipakai (unik lintas tenant).
+	CreateUser(ctx context.Context, actorID string, u domain.User) (domain.User, error)
+	// UpdateUser: ErrNotFound bila bukan milik tenant. Aturan yang dijaga di sini agar
+	// atomik: akun sendiri tidak boleh dinonaktifkan atau diubah perannya, dan tenant
+	// harus tetap punya minimal satu owner aktif (ErrInvalid).
+	UpdateUser(ctx context.Context, tenantID, actorID, id string, p UserPatch) (domain.User, error)
+	// ChangePassword mengganti hash kata sandi sendiri dan menghapus tanda wajib ganti.
+	ChangePassword(ctx context.Context, userID, hash string) error
+
 	// Managers mengembalikan user yang boleh menyetujui (owner/manager) di tenant.
 	Managers(ctx context.Context, tenantID string) ([]domain.User, error)
 
@@ -85,4 +97,14 @@ type ProductPatch struct {
 	Category *string
 	Price    *int64
 	Active   *bool
+}
+
+// UserPatch: perubahan akun oleh owner; field nil = tidak diubah.
+// PasswordHash mengatur ulang kata sandi sekaligus mewajibkan penggantian saat masuk.
+type UserPatch struct {
+	Name         *string
+	Role         *domain.Role
+	Disabled     *bool
+	PasswordHash *string
+	PinHash      *string
 }

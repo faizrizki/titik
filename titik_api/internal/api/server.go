@@ -45,6 +45,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)
 
 	mux.Handle("GET /v1/me", s.authed(s.me))
+	mux.Handle("POST /v1/me/password", s.authed(s.changePassword))
+	mux.Handle("GET /v1/users", s.authed(s.listUsers))
+	mux.Handle("POST /v1/users", s.authed(s.createUser))
+	mux.Handle("PATCH /v1/users/{id}", s.authed(s.updateUser))
 	mux.Handle("GET /v1/profile", s.authed(s.profile))
 	mux.Handle("GET /v1/products", s.authed(s.listProducts))
 	mux.Handle("POST /v1/products", s.authed(s.createProduct))
@@ -120,6 +124,18 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, auth.Claims))
 			writeErr(w, 401, "unauthorized", err.Error())
 			return
 		}
+		// Akun diperiksa di setiap permintaan: akun nonaktif langsung ditolak dan perubahan
+		// peran berlaku seketika, tanpa menunggu token (12 jam) kedaluwarsa.
+		u, err := s.Store.UserByID(r.Context(), c.Sub)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, 401, "unauthorized", "akun tidak aktif")
+			return
+		case err != nil:
+			s.storeErr(w, r, err)
+			return
+		}
+		c.Role, c.Branch, c.Tenant = string(u.Role), u.BranchID, u.TenantID
 		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)), c)
 	})
 }

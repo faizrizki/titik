@@ -112,9 +112,9 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (domain.User, err
 	var role string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, tenant_id::text, COALESCE(branch_id::text,''), name, email, role,
-		       password_hash, COALESCE(pin_hash,'')
+		       password_hash, COALESCE(pin_hash,''), must_change_password
 		FROM users WHERE lower(email) = lower($1) AND active`, email).
-		Scan(&u.ID, &u.TenantID, &u.BranchID, &u.Name, &u.Email, &role, &u.PasswordHash, &u.PinHash)
+		Scan(&u.ID, &u.TenantID, &u.BranchID, &u.Name, &u.Email, &role, &u.PasswordHash, &u.PinHash, &u.MustChangePassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, store.ErrNotFound
 	}
@@ -127,14 +127,142 @@ func (s *Store) UserByID(ctx context.Context, id string) (domain.User, error) {
 	var role string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, tenant_id::text, COALESCE(branch_id::text,''), name, email, role,
-		       password_hash, COALESCE(pin_hash,'')
+		       password_hash, COALESCE(pin_hash,''), must_change_password
 		FROM users WHERE id = $1 AND active`, id).
-		Scan(&u.ID, &u.TenantID, &u.BranchID, &u.Name, &u.Email, &role, &u.PasswordHash, &u.PinHash)
+		Scan(&u.ID, &u.TenantID, &u.BranchID, &u.Name, &u.Email, &role, &u.PasswordHash, &u.PinHash, &u.MustChangePassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, store.ErrNotFound
 	}
 	u.Role = domain.Role(role)
 	return u, err
+}
+
+const userCols = `id::text, tenant_id::text, COALESCE(branch_id::text,''), name, email, role,
+	password_hash, COALESCE(pin_hash,''), NOT active, must_change_password`
+
+func scanUser(row pgx.Row) (domain.User, error) {
+	var u domain.User
+	var role string
+	err := row.Scan(&u.ID, &u.TenantID, &u.BranchID, &u.Name, &u.Email, &role, &u.PasswordHash,
+		&u.PinHash, &u.Disabled, &u.MustChangePassword)
+	u.Role = domain.Role(role)
+	return u, err
+}
+
+func auditTx(ctx context.Context, tx pgx.Tx, tenant, actor, action, entity, entityID string, meta map[string]any) error {
+	b, _ := json.Marshal(meta)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO audit_log (tenant_id, actor_id, action, entity, entity_id, meta)
+		VALUES ($1,NULLIF($2,'')::uuid,$3,$4,$5,$6::jsonb)`, tenant, actor, action, entity, entityID, string(b))
+	return err
+}
+
+func (s *Store) ListUsers(ctx context.Context, tenantID string) ([]domain.User, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+userCols+` FROM users WHERE tenant_id = $1
+		ORDER BY lower(name), id`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.User{}
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateUser(ctx context.Context, actorID string, u domain.User) (domain.User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var pin any
+	if u.PinHash != "" {
+		pin = u.PinHash
+	}
+	var branch any
+	if u.BranchID != "" {
+		branch = u.BranchID
+	}
+	row := tx.QueryRow(ctx, `
+		INSERT INTO users (tenant_id, branch_id, name, email, password_hash, pin_hash, role, must_change_password)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+userCols,
+		u.TenantID, branch, u.Name, u.Email, u.PasswordHash, pin, string(u.Role), u.MustChangePassword)
+	nu, err := scanUser(row)
+	if isUniqueViolation(err) {
+		return domain.User{}, store.ErrConflict
+	}
+	if err != nil {
+		return domain.User{}, err
+	}
+	if err := auditTx(ctx, tx, u.TenantID, actorID, "user.create", "user", nu.ID, map[string]any{
+		"name": nu.Name, "email": nu.Email, "role": string(nu.Role)}); err != nil {
+		return domain.User{}, err
+	}
+	return nu, tx.Commit(ctx)
+}
+
+func (s *Store) UpdateUser(ctx context.Context, tenantID, actorID, id string, p store.UserPatch) (domain.User, error) {
+	if !domain.IsUUID(id) {
+		return domain.User{}, store.ErrNotFound
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	// Kunci semua owner tenant agar dua perubahan serentak tidak sama-sama lolos
+	// pemeriksaan "minimal satu owner aktif".
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE tenant_id = $1 AND role = 'owner' FOR UPDATE`, tenantID); err != nil {
+		return domain.User{}, err
+	}
+	u, err := scanUser(tx.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, id, tenantID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, store.ErrNotFound
+	}
+	if err != nil {
+		return domain.User{}, err
+	}
+	var owners int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE tenant_id = $1 AND role = 'owner' AND active AND id <> $2`,
+		tenantID, id).Scan(&owners); err != nil {
+		return domain.User{}, err
+	}
+	nu, events, err := store.ApplyUserPatch(actorID, u, p, owners)
+	if err != nil {
+		return domain.User{}, err
+	}
+	var pin any
+	if nu.PinHash != "" {
+		pin = nu.PinHash
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET name=$2, role=$3, active=$4, password_hash=$5, pin_hash=$6, must_change_password=$7
+		WHERE id = $1`, id, nu.Name, string(nu.Role), !nu.Disabled, nu.PasswordHash, pin, nu.MustChangePassword); err != nil {
+		return domain.User{}, err
+	}
+	for _, e := range events {
+		if err := auditTx(ctx, tx, tenantID, actorID, e.Action, "user", id, e.Meta); err != nil {
+			return domain.User{}, err
+		}
+	}
+	return nu, tx.Commit(ctx)
+}
+
+func (s *Store) ChangePassword(ctx context.Context, userID, hash string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1 AND active`, userID, hash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) SaveRefresh(ctx context.Context, userID, hash string, expires time.Time) error {

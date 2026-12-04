@@ -36,6 +36,10 @@ type User struct {
 	Role         Role
 	PasswordHash string
 	PinHash      string // kosong jika tidak punya PIN
+	// Disabled: akun dinonaktifkan (tidak bisa masuk, sesi dicabut). Riwayatnya tetap ada.
+	Disabled bool
+	// MustChangePassword: kata sandi sementara dari owner; klien meminta penggantian.
+	MustChangePassword bool
 }
 
 // Profile: identitas usaha dan cabang pemanggil (untuk header struk dan pajak).

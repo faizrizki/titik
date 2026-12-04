@@ -123,7 +123,7 @@ func (s *Store) UserByEmail(_ context.Context, email string) (domain.User, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, u := range s.users {
-		if strings.EqualFold(u.Email, email) {
+		if strings.EqualFold(u.Email, email) && !u.Disabled {
 			return u, nil
 		}
 	}
@@ -134,11 +134,90 @@ func (s *Store) UserByID(_ context.Context, id string) (domain.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, u := range s.users {
-		if u.ID == id {
+		if u.ID == id && !u.Disabled {
 			return u, nil
 		}
 	}
 	return domain.User{}, store.ErrNotFound
+}
+
+// ListUsers: semua akun tenant (termasuk nonaktif), urut nama.
+func (s *Store) ListUsers(_ context.Context, tenantID string) ([]domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []domain.User{}
+	for _, u := range s.users {
+		if u.TenantID == tenantID {
+			out = append(out, u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
+		if a != b {
+			return a < b
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (s *Store) CreateUser(_ context.Context, actorID string, u domain.User) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, x := range s.users {
+		if strings.EqualFold(x.Email, u.Email) {
+			return domain.User{}, store.ErrConflict
+		}
+	}
+	if u.ID == "" {
+		u.ID = domain.NewUUID()
+	}
+	s.users = append(s.users, u)
+	s.addAudit(u.TenantID, actorID, "user.create", "user", u.ID, map[string]any{
+		"name": u.Name, "email": u.Email, "role": string(u.Role),
+	})
+	return u, nil
+}
+
+func (s *Store) UpdateUser(_ context.Context, tenantID, actorID, id string, p store.UserPatch) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, owners := -1, 0
+	for i, u := range s.users {
+		if u.TenantID != tenantID {
+			continue
+		}
+		if u.ID == id {
+			idx = i
+		} else if u.Role == domain.RoleOwner && !u.Disabled {
+			owners++
+		}
+	}
+	if idx < 0 {
+		return domain.User{}, store.ErrNotFound
+	}
+	nu, events, err := store.ApplyUserPatch(actorID, s.users[idx], p, owners)
+	if err != nil {
+		return domain.User{}, err
+	}
+	s.users[idx] = nu
+	for _, e := range events {
+		s.addAudit(tenantID, actorID, e.Action, "user", id, e.Meta)
+	}
+	return nu, nil
+}
+
+func (s *Store) ChangePassword(_ context.Context, userID, hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.users {
+		if s.users[i].ID == userID {
+			s.users[i].PasswordHash = hash
+			s.users[i].MustChangePassword = false
+			return nil
+		}
+	}
+	return store.ErrNotFound
 }
 
 func (s *Store) SaveRefresh(_ context.Context, userID, hash string, expires time.Time) error {
@@ -189,7 +268,7 @@ func (s *Store) Managers(_ context.Context, tenantID string) ([]domain.User, err
 	defer s.mu.Unlock()
 	var out []domain.User
 	for _, u := range s.users {
-		if u.TenantID == tenantID && u.Role.CanApprove() {
+		if u.TenantID == tenantID && u.Role.CanApprove() && !u.Disabled {
 			out = append(out, u)
 		}
 	}

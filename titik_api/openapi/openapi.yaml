@@ -18,6 +18,7 @@ security:
 tags:
   - name: auth
   - name: catalog
+  - name: team
   - name: sync
   - name: transactions
 paths:
@@ -236,6 +237,102 @@ paths:
                     items: { $ref: "#/components/schemas/AuditEntry" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/users:
+    get:
+      tags: [team]
+      summary: Daftar akun tim, termasuk yang nonaktif (owner/manajer)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TeamUser" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [team]
+      summary: Buat akun dengan kata sandi sementara (owner)
+      description: |
+        Akun baru ditandai `must_change_password` dan memakai cabang pembuatnya.
+        Email unik lintas tenant (tanpa membedakan huruf besar/kecil); kembar = 409.
+        PIN (4-6 angka) dipakai manajer/owner untuk menyetujui retur dan void.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, role, password]
+              additionalProperties: false
+              properties:
+                name: { type: string, maxLength: 80 }
+                email: { type: string, format: email }
+                role: { $ref: "#/components/schemas/Role" }
+                password: { type: string, minLength: 8, maxLength: 72 }
+                pin: { type: string, pattern: "^[0-9]{4,6}$" }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/TeamUser" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/users/{id}:
+    patch:
+      tags: [team]
+      summary: Ubah nama, peran, status, kata sandi, atau PIN akun (owner)
+      description: |
+        Aturan: akun sendiri tidak boleh dinonaktifkan atau diubah perannya, dan tenant
+        harus selalu punya minimal satu owner aktif (422). Menonaktifkan akun atau
+        mereset kata sandi mencabut semua sesinya; token akses yang masih berlaku
+        langsung ditolak karena akun diperiksa di setiap permintaan. Perubahan peran
+        berlaku seketika. Reset kata sandi mewajibkan penggantian saat masuk berikutnya.
+        Semua perubahan tercatat di audit log.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, maxLength: 80 }
+                role: { $ref: "#/components/schemas/Role" }
+                active: { type: boolean }
+                password: { type: string, minLength: 8, maxLength: 72 }
+                pin: { type: string, pattern: "^[0-9]{4,6}$" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/TeamUser" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/me/password:
+    post:
+      tags: [auth]
+      summary: Ganti kata sandi sendiri
+      description: |
+        Semua sesi lama dicabut; respons berisi sesi baru (sama seperti login) agar
+        perangkat ini tetap masuk. Dibatasi lajunya karena memeriksa kata sandi saat ini.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              additionalProperties: false
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 72 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LoginResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /v1/sync/push:
     post:
       tags: [sync]
@@ -376,6 +473,18 @@ components:
         role: { $ref: "#/components/schemas/Role" }
         tenant_id: { type: string, format: uuid }
         branch_id: { type: string, format: uuid }
+        must_change_password: { type: boolean, description: "Kata sandi masih sementara dari owner; klien meminta penggantian" }
+    TeamUser:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        branch_id: { type: string, format: uuid }
+        active: { type: boolean }
+        has_pin: { type: boolean }
+        must_change_password: { type: boolean }
     LoginResponse:
       type: object
       required: [access_token, refresh_token, token_type, expires_in, user]
@@ -469,7 +578,7 @@ components:
       properties:
         id: { type: string }
         actor: { type: string, description: "Nama pelaku" }
-        action: { type: string, enum: [return.approve, stock.adjust] }
+        action: { type: string, enum: [return.approve, stock.adjust, user.create, user.role, user.deactivate, user.activate, user.reset_password, user.set_pin] }
         entity: { type: string }
         entity_id: { type: string }
         meta: { type: object, additionalProperties: true }
