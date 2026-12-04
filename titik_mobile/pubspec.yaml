@@ -1,7 +1,7 @@
 name: titik_mobile
 description: titik - aplikasi kasir (POS) offline-first untuk UMKM.
 publish_to: "none"
-version: 1.2.0+3
+version: 1.2.1+4
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
