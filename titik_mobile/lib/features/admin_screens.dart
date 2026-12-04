@@ -10,6 +10,7 @@ import '../core/widgets.dart';
 import '../data/app_state.dart';
 import '../data/backend.dart';
 import '../data/models.dart';
+import 'admin_team.dart';
 import 'report_screens.dart';
 
 /// Web admin untuk owner dan manajer: dasbor penjualan dan kelola produk.
@@ -28,6 +29,7 @@ class _AdminScreenState extends State<AdminScreen> {
     (Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Produk'),
     (Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'Transaksi'),
     (Icons.fact_check_outlined, Icons.fact_check_rounded, 'Audit'),
+    (Icons.groups_outlined, Icons.groups_rounded, 'Tim'),
   ];
   final _sel = RangeSel();
 
@@ -46,7 +48,8 @@ class _AdminScreenState extends State<AdminScreen> {
       0 => AdminDashboard(sel: _sel),
       1 => const AdminProducts(),
       2 => AdminTransactions(sel: _sel),
-      _ => const AdminAudit(),
+      3 => const AdminAudit(),
+      _ => const AdminTeam(),
     };
     return Scaffold(
       backgroundColor: TK.bg,
@@ -792,7 +795,12 @@ class _AdminAuditState extends State<AdminAudit> {
   late Future<List<AuditRow>> _rows = AppState.I.auditLog(limit: 200);
   String _filter = 'all'; // all | return | stock
 
-  void _reload() => setState(() => _rows = AppState.I.auditLog(limit: 200));
+  void _reload() {
+    final f = AppState.I.auditLog(limit: 200);
+    setState(() {
+      _rows = f;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -806,6 +814,7 @@ class _AdminAuditState extends State<AdminAudit> {
                 ('all', 'Semua'),
                 ('return', 'Retur & void'),
                 ('stock', 'Stok'),
+                ('team', 'Tim'),
               ])
                 ChoiceChip(
                   label: Text(e.$2),
@@ -839,7 +848,13 @@ class _AdminAuditState extends State<AdminAudit> {
             }
             final list = [
               for (final r in snap.data!)
-                if (_filter == 'all' || (_filter == 'return' ? r.isReturn : r.isStock)) r
+                if (_filter == 'all' ||
+                    switch (_filter) {
+                      'return' => r.isReturn,
+                      'stock' => r.isStock,
+                      _ => r.isTeam,
+                    })
+                  r
             ];
             if (list.isEmpty) {
               return const TkCard(
@@ -869,16 +884,24 @@ class _AuditTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final subject = r.isReturn
         ? (s.txnByUuid(r.entityId)?.id ?? 'Transaksi')
-        : (s.maybeProduct(r.entityId)?.name ?? 'Produk');
+        : r.isTeam
+            ? ''
+            : (s.maybeProduct(r.entityId)?.name ?? 'Produk');
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(r.isReturn ? Icons.assignment_return_outlined : Icons.inventory_2_outlined,
-            size: 20, color: r.isReturn ? TK.bad : TK.g),
+        Icon(
+            r.isReturn
+                ? Icons.assignment_return_outlined
+                : r.isTeam
+                    ? Icons.manage_accounts_outlined
+                    : Icons.inventory_2_outlined,
+            size: 20,
+            color: r.isReturn ? TK.bad : TK.g),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${r.title} · $subject',
+            Text(subject.isEmpty ? r.title : '${r.title} · $subject',
                 style: const TextStyle(fontWeight: FontWeight.w600)),
             if (r.detail.isNotEmpty)
               Text(r.detail, style: const TextStyle(fontSize: 13, color: TK.ink)),

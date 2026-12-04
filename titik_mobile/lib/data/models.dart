@@ -602,6 +602,7 @@ class Session {
     required this.branchName,
     this.taxBps = 0,
     this.approvers = const [],
+    this.mustChangePassword = false,
   });
   final String userId;
   final String name;
@@ -613,6 +614,22 @@ class Session {
   final int taxBps;
   final List<Approver> approvers;
 
+  /// Kata sandi masih sementara dari owner: aplikasi meminta penggantian sebelum dipakai.
+  final bool mustChangePassword;
+
+  Session copyWith({bool? mustChangePassword}) => Session(
+        userId: userId,
+        name: name,
+        role: role,
+        tenantId: tenantId,
+        businessName: businessName,
+        branchId: branchId,
+        branchName: branchName,
+        taxBps: taxBps,
+        approvers: approvers,
+        mustChangePassword: mustChangePassword ?? this.mustChangePassword,
+      );
+
   Map<String, dynamic> toJson() => {
         'userId': userId,
         'name': name,
@@ -623,6 +640,7 @@ class Session {
         'branchName': branchName,
         'taxBps': taxBps,
         'approvers': approvers.map((a) => a.toJson()).toList(),
+        'mustChangePassword': mustChangePassword,
       };
 
   factory Session.fromJson(Map<String, dynamic> j) => Session(
@@ -637,6 +655,7 @@ class Session {
         approvers: ((j['approvers'] as List?) ?? [])
             .map((e) => Approver.fromJson((e as Map).cast<String, dynamic>()))
             .toList(),
+        mustChangePassword: j['mustChangePassword'] == true,
       );
 }
 
@@ -706,10 +725,17 @@ class AuditRow {
 
   bool get isReturn => action == 'return.approve';
   bool get isStock => action == 'stock.adjust';
+  bool get isTeam => action.startsWith('user.');
 
   String get title => switch (action) {
         'return.approve' => void_ ? 'Void disetujui' : 'Retur disetujui',
         'stock.adjust' => 'Penyesuaian stok',
+        'user.create' => 'Anggota ditambahkan',
+        'user.role' => 'Peran diubah',
+        'user.deactivate' => 'Akun dinonaktifkan',
+        'user.activate' => 'Akun diaktifkan',
+        'user.reset_password' => 'Kata sandi direset',
+        'user.set_pin' => 'PIN diatur',
         _ => action,
       };
 
@@ -726,6 +752,13 @@ class AuditRow {
       final d = (meta['delta'] as num?)?.toInt() ?? 0;
       detail = '${d > 0 ? '+$d' : '$d'} · ${meta['note'] ?? ''}'
           '${meta['balance'] != null ? ' · saldo ${meta['balance']}' : ''}';
+    } else if (action.startsWith('user.')) {
+      final who = (meta['name'] as String?) ?? '';
+      detail = switch (action) {
+        'user.create' => '$who · ${roleLabel('${meta['role']}')}',
+        'user.role' => '$who · ${roleLabel('${meta['from']}')} → ${roleLabel('${meta['to']}')}',
+        _ => who,
+      };
     }
     return AuditRow(
       id: '${j['id']}',
@@ -738,3 +771,54 @@ class AuditRow {
     );
   }
 }
+
+/// Nama peran untuk ditampilkan.
+String roleLabel(String role) => switch (role) {
+      'owner' => 'Owner',
+      'manager' => 'Manajer',
+      'cashier' => 'Kasir',
+      _ => role,
+    };
+
+/// Satu akun anggota tim (owner mengelola; manajer hanya melihat).
+class TeamMember {
+  const TeamMember({
+    required this.id,
+    required this.name,
+    required this.email,
+    required this.role,
+    this.active = true,
+    this.hasPin = false,
+    this.mustChangePassword = false,
+  });
+  final String id;
+  final String name;
+  final String email;
+  final String role; // owner | manager | cashier
+  final bool active;
+  final bool hasPin;
+  final bool mustChangePassword;
+
+  factory TeamMember.fromApi(Map<String, dynamic> j) => TeamMember(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        email: j['email'] as String,
+        role: j['role'] as String,
+        active: j['active'] != false,
+        hasPin: j['has_pin'] == true,
+        mustChangePassword: j['must_change_password'] == true,
+      );
+
+  TeamMember copyWith(
+          {String? name, String? role, bool? active, bool? hasPin, bool? mustChangePassword}) =>
+      TeamMember(
+        id: id,
+        name: name ?? this.name,
+        email: email,
+        role: role ?? this.role,
+        active: active ?? this.active,
+        hasPin: hasPin ?? this.hasPin,
+        mustChangePassword: mustChangePassword ?? this.mustChangePassword,
+      );
+}
+

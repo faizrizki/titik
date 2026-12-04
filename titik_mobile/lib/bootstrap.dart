@@ -48,7 +48,9 @@ Future<void> bootstrap() async {
     state
       ..auth = demo
       ..gateway = demo
-      ..catalogAdmin = demo;
+      ..catalogAdmin = demo
+      ..team = demo
+      ..account = demo;
   } else {
     final http = TitikApiBackend(baseUrl: apiBaseUrl, tokens: tokens);
     api = http;
@@ -56,7 +58,9 @@ Future<void> bootstrap() async {
       ..auth = http
       ..gateway = http
       ..returns = http
-      ..catalogAdmin = http;
+      ..catalogAdmin = http
+      ..team = http
+      ..account = http;
   }
 
   await state.init();

@@ -6,6 +6,7 @@ import 'features/admin_screens.dart';
 import 'features/auth_screens.dart';
 import 'features/catalog_screens.dart';
 import 'features/history_screens.dart';
+import 'features/password_screen.dart';
 import 'features/payment_screens.dart';
 import 'features/profile_screens.dart';
 import 'features/report_screens.dart';
@@ -32,6 +33,7 @@ class Routes {
   static const shiftDone = '/shift-selesai';
   static const report = '/ringkasan';
   static const admin = '/admin';
+  static const changePassword = '/ganti-sandi';
 }
 
 class TitikApp extends StatelessWidget {
@@ -67,6 +69,7 @@ class TitikApp extends StatelessWidget {
           Routes.shiftDone => const ShiftDoneScreen(),
           Routes.report => const ReportScreen(),
           Routes.admin => const AdminScreen(),
+          Routes.changePassword => ChangePasswordScreen(forced: args == true),
           _ => const SplashScreen(),
         };
         // Layar kasir dirancang untuk HP: di layar lebar (web/desktop) dipusatkan

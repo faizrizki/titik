@@ -24,7 +24,7 @@ import 'models.dart';
 /// Profil: GET /v1/profile (nama usaha, cabang, pajak) saat login.
 /// Belum didukung server: QRIS.
 class TitikApiBackend
-    implements SyncApi, AuthApi, PaymentGateway, ReturnApi, CatalogAdminApi {
+    implements SyncApi, AuthApi, PaymentGateway, ReturnApi, CatalogAdminApi, TeamApi, AccountApi {
   TitikApiBackend({required this.baseUrl, required this.tokens, http.Client? client})
       : _c = client ?? http.Client();
 
@@ -155,6 +155,7 @@ class TitikApiBackend
       branchName: branch,
       taxBps: taxBps,
       approvers: const [], // PIN manajer diverifikasi di server, bukan di perangkat
+      mustChangePassword: u['must_change_password'] == true,
     );
     return (sess, tok);
   }
@@ -483,6 +484,66 @@ class TitikApiBackend
       for (final e in (_json(r)['items'] as List).cast<Map>())
         AuditRow.fromApi(e.cast<String, dynamic>())
     ];
+  }
+
+  // ---------- tim & akun ----------
+
+  @override
+  Future<List<TeamMember>> listTeam() async {
+    final r = await _send((h) => _c.get(_u('/v1/users'), headers: h));
+    return [
+      for (final e in (_json(r)['items'] as List).cast<Map>())
+        TeamMember.fromApi(e.cast<String, dynamic>())
+    ];
+  }
+
+  @override
+  Future<TeamMember> createMember({
+    required String name,
+    required String email,
+    required String role,
+    required String password,
+    String? pin,
+  }) async {
+    final r = await _send((h) => _c.post(_u('/v1/users'),
+        headers: h,
+        body: jsonEncode({
+          'name': name.trim(),
+          'email': email.trim(),
+          'role': role,
+          'password': password,
+          if (pin != null && pin.isNotEmpty) 'pin': pin,
+        })));
+    return TeamMember.fromApi(_json(r));
+  }
+
+  @override
+  Future<TeamMember> updateMember(
+    String id, {
+    String? name,
+    String? role,
+    bool? active,
+    String? password,
+    String? pin,
+  }) async {
+    final r = await _send((h) => _c.patch(_u('/v1/users/$id'),
+        headers: h,
+        body: jsonEncode({
+          if (name != null) 'name': name.trim(),
+          if (role != null) 'role': role,
+          if (active != null) 'active': active,
+          if (password != null) 'password': password,
+          if (pin != null) 'pin': pin,
+        })));
+    return TeamMember.fromApi(_json(r));
+  }
+
+  @override
+  Future<AuthTokens> changePassword(String current, String next) async {
+    final r = await _send((h) => _c.post(_u('/v1/me/password'),
+        headers: h, body: jsonEncode({'current_password': current, 'new_password': next})));
+    final j = _json(r);
+    return AuthTokens(j['access_token'] as String, (j['refresh_token'] as String?) ?? '');
   }
 
   // ---------- retur ----------

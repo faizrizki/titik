@@ -14,7 +14,8 @@ import 'models.dart';
 /// negatif, verifikasi total (BR-11), dan webhook QRIS bertanda tangan (BR-10).
 ///
 /// Dipakai bila `API_BASE_URL` tidak diisi. Bukan pengganti backend sungguhan.
-class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
+class DemoBackend
+    implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi, TeamApi, AccountApi {
   DemoBackend({DateTime Function()? now, this.autoPayAfter = const Duration(seconds: 8)})
       : _now = now ?? DateTime.now {
     _seed();
@@ -46,6 +47,7 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
   final Map<String, int> _stockVersion = {};
   final List<StockMove> _moves = [];
   String _actor = 'Anda';
+  String _actorId = '';
   final Map<String, (int, int)> _priceVersion = {}; // productId -> (versi, harga)
   final Map<String, Map<String, dynamic>> orders = {};
   final Map<String, Set<String>> orderFlags = {};
@@ -247,6 +249,7 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
             time: m.time,
             detail: '${m.delta > 0 ? '+${m.delta}' : '${m.delta}'} · ${m.note}',
           ),
+      ..._teamAudit,
     ]..sort((a, b) => b.time.compareTo(a.time));
     return rows.take(limit).toList();
   }
@@ -288,11 +291,17 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
 
   // ===== AuthApi =====
   // Akun yang sama dengan seed titik_api (kata sandi rahasia123).
-  static const _demoUsers = <String, ({String id, String name, String role})>{
-    'sari@kopisudut.id': (id: 'u-sari', name: 'Sari Lestari', role: 'cashier'),
-    'dimas@kopisudut.id': (id: 'u-dimas', name: 'Dimas Prakoso', role: 'manager'),
-    'owner@kopisudut.id': (id: 'u-owner', name: 'Owner Kopi Sudut', role: 'owner'),
+  // Tim demo hidup di memori perangkat ini (hilang saat aplikasi dimuat ulang).
+  final Map<String, _DemoAcct> _accts = {
+    for (final a in [
+      _DemoAcct('u-sari', 'Sari Lestari', 'sari@kopisudut.id', 'cashier'),
+      _DemoAcct('u-dimas', 'Dimas Prakoso', 'dimas@kopisudut.id', 'manager', pin: '1234'),
+      _DemoAcct('u-owner', 'Owner Kopi Sudut', 'owner@kopisudut.id', 'owner', pin: '1234'),
+    ])
+      a.email: a
   };
+  final List<AuditRow> _teamAudit = [];
+  int _acctSeq = 0;
 
   @override
   Future<(Session, AuthTokens)> login(String email, String password) async {
@@ -301,13 +310,14 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
       throw const SyncException('Terlalu banyak percobaan. Coba lagi nanti.',
           permanent: false, status: 429);
     }
-    final user = _demoUsers[email.trim().toLowerCase()];
-    if (user == null || password != 'rahasia123') {
+    final user = _accts[email.trim().toLowerCase()];
+    if (user == null || !user.active || password != user.password) {
       _loginFails++;
       throw const SyncException('Email atau kata sandi salah.', permanent: true, status: 401);
     }
     _loginFails = 0;
     _actor = user.name;
+    _actorId = user.id;
     const salt = 'demo-salt';
     return (
       Session(
@@ -321,13 +331,160 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
         taxBps: taxBps,
         // Manajer dan owner dapat menyetujui void/retur dengan PIN 1234 (sama dengan titik_api).
         approvers: [
-          for (final u in _demoUsers.values)
-            if (u.role != 'cashier')
-              Approver(id: u.id, name: u.name, salt: salt, pinHash: hashPin(salt, '1234')),
+          for (final u in _accts.values)
+            if (u.role != 'cashier' && u.active && u.pin != null)
+              Approver(id: u.id, name: u.name, salt: salt, pinHash: hashPin(salt, u.pin!)),
         ],
+        mustChangePassword: user.mustChange,
       ),
       const AuthTokens('demo-access', 'demo-refresh')
     );
+  }
+
+  // ===== TeamApi / AccountApi =====
+
+  static SyncException _bad(String m, [int status = 422]) =>
+      SyncException(m, permanent: true, status: status);
+
+  TeamMember _view(_DemoAcct a) => TeamMember(
+      id: a.id,
+      name: a.name,
+      email: a.email,
+      role: a.role,
+      active: a.active,
+      hasPin: a.pin != null,
+      mustChangePassword: a.mustChange);
+
+  void _audit(String action, _DemoAcct target, [Map<String, String> extra = const {}]) {
+    final meta = {'name': target.name, ...extra};
+    _teamAudit.add(AuditRow.fromApi({
+      'id': 'u-${_teamAudit.length + 1}',
+      'actor': _actor,
+      'action': action,
+      'entity_id': target.id,
+      'created_at': _now().toUtc().toIso8601String(),
+      'meta': meta,
+    }));
+  }
+
+  void _needOwner() {
+    final me = _accts.values.where((a) => a.id == _actorId).firstOrNull;
+    if (me == null || me.role != 'owner') {
+      throw _bad('hanya owner yang boleh mengelola tim', 403);
+    }
+  }
+
+  @override
+  Future<List<TeamMember>> listTeam() async {
+    _gate();
+    final list = _accts.values.map(_view).toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
+  }
+
+  @override
+  Future<TeamMember> createMember({
+    required String name,
+    required String email,
+    required String role,
+    required String password,
+    String? pin,
+  }) async {
+    _gate();
+    _needOwner();
+    final n = name.trim(), e = email.trim();
+    if (n.isEmpty || n.length > 80) throw _bad('nama wajib diisi (maks. 80 karakter)');
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(e)) throw _bad('email tidak valid');
+    if (!const {'owner', 'manager', 'cashier'}.contains(role)) {
+      throw _bad('peran harus owner, manager, atau cashier');
+    }
+    if (password.length < 8) throw _bad('kata sandi sementara minimal 8 karakter');
+    if (pin != null && pin.isNotEmpty && !RegExp(r'^[0-9]{4,6}$').hasMatch(pin)) {
+      throw _bad('PIN harus 4-6 angka');
+    }
+    if (_accts.containsKey(e.toLowerCase())) throw _bad('data sudah ada', 409);
+    final a = _DemoAcct('u-new-${++_acctSeq}', n, e, role,
+        password: password, pin: (pin == null || pin.isEmpty) ? null : pin, mustChange: true);
+    _accts[e.toLowerCase()] = a;
+    _audit('user.create', a, {'email': e, 'role': role});
+    return _view(a);
+  }
+
+  @override
+  Future<TeamMember> updateMember(
+    String id, {
+    String? name,
+    String? role,
+    bool? active,
+    String? password,
+    String? pin,
+  }) async {
+    _gate();
+    _needOwner();
+    final a = _accts.values.where((x) => x.id == id).firstOrNull;
+    if (a == null) throw _bad('data tidak ditemukan', 404);
+    if (name == null && role == null && active == null && password == null && pin == null) {
+      throw _bad('tidak ada perubahan');
+    }
+    if (name != null && (name.trim().isEmpty || name.trim().length > 80)) {
+      throw _bad('nama wajib diisi (maks. 80 karakter)');
+    }
+    if (role != null && !const {'owner', 'manager', 'cashier'}.contains(role)) {
+      throw _bad('peran harus owner, manager, atau cashier');
+    }
+    if (password != null && password.length < 8) {
+      throw _bad('kata sandi sementara minimal 8 karakter');
+    }
+    if (pin != null && !RegExp(r'^[0-9]{4,6}$').hasMatch(pin)) throw _bad('PIN harus 4-6 angka');
+    final self = a.id == _actorId;
+    final otherOwners = _accts.values
+        .where((x) => x.id != a.id && x.role == 'owner' && x.active)
+        .length;
+    final events = <(String, Map<String, String>)>[];
+    if (role != null && role != a.role) {
+      if (self) throw _bad('tidak boleh mengubah peran akun sendiri');
+      if (a.role == 'owner' && a.active && otherOwners < 1) {
+        throw _bad('tenant harus punya minimal satu owner aktif');
+      }
+      events.add(('user.role', {'from': a.role, 'to': role}));
+    }
+    if (active != null && active != a.active) {
+      if (!active) {
+        if (self) throw _bad('tidak boleh menonaktifkan akun sendiri');
+        if (a.role == 'owner' && otherOwners < 1) {
+          throw _bad('tenant harus punya minimal satu owner aktif');
+        }
+      }
+      events.add((active ? 'user.activate' : 'user.deactivate', {}));
+    }
+    if (password != null) events.add(('user.reset_password', {}));
+    if (pin != null) events.add(('user.set_pin', {}));
+    // semua validasi lolos: terapkan
+    if (name != null) a.name = name.trim();
+    if (role != null) a.role = role;
+    if (active != null) a.active = active;
+    if (password != null) {
+      a.password = password;
+      a.mustChange = true;
+    }
+    if (pin != null) a.pin = pin;
+    for (final e in events) {
+      _audit(e.$1, a, {'email': a.email, ...e.$2});
+    }
+    return _view(a);
+  }
+
+  @override
+  Future<AuthTokens> changePassword(String current, String next) async {
+    _gate();
+    final me = _accts.values.where((a) => a.id == _actorId).firstOrNull;
+    if (me == null) throw const SyncException('Sesi berakhir', status: 401, authExpired: true);
+    if (current != me.password) throw _bad('kata sandi saat ini salah', 403);
+    if (next.length < 8) throw _bad('kata sandi baru minimal 8 karakter');
+    if (next == current) throw _bad('kata sandi baru harus berbeda');
+    me.password = next;
+    me.mustChange = false;
+    return const AuthTokens('demo-access', 'demo-refresh');
   }
 
   @override
@@ -517,3 +674,17 @@ class DemoBackend implements SyncApi, AuthApi, PaymentGateway, CatalogAdminApi {
     return true;
   }
 }
+
+class _DemoAcct {
+  _DemoAcct(this.id, this.name, this.email, this.role,
+      {this.password = 'rahasia123', this.pin, this.mustChange = false});
+  final String id;
+  String name;
+  final String email;
+  String role;
+  bool active = true;
+  String password;
+  String? pin;
+  bool mustChange;
+}
+

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/services.dart';
 
 /// Uang disimpan sebagai integer rupiah. Tidak pernah double.
@@ -52,3 +54,10 @@ const _hari = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
 /// "Rabu, 18 Nov 2026"
 String tanggalHari(DateTime t) => '${_hari[t.weekday - 1]}, ${tanggal(t)}';
+
+/// Kata sandi sementara yang mudah dibacakan: tanpa karakter mirip (0/O, 1/l/I).
+String tempPassword([Random? rnd, int length = 10]) {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  final r = rnd ?? Random.secure();
+  return List.generate(length, (_) => alphabet[r.nextInt(alphabet.length)]).join();
+}

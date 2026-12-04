@@ -322,4 +322,69 @@ void main() {
     await expectLater(
         cashier.adjustStock(p.id, 1, 'x'), throwsA(isA<BusinessRuleException>()));
   }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
+
+  test('tim: owner menambah kasir, kasir wajib ganti sandi, owner menonaktifkan dan akses putus seketika', () async {
+    HttpOverrides.global = null;
+    Future<(AppState, TitikApiBackend, MemoryTokenStore)> device(String email, String pw) async {
+      final tokens = MemoryTokenStore();
+      final api = TitikApiBackend(baseUrl: _url, tokens: tokens);
+      final state = AppState(store: MemoryStore(), tokens: tokens)
+        ..auth = api
+        ..catalogAdmin = api
+        ..team = api
+        ..account = api;
+      await state.init();
+      await state.login(email, pw);
+      return (state, api, tokens);
+    }
+
+    final (owner, _, _) = await device('owner@kopisudut.id', 'rahasia123');
+    final (mgr, _, _) = await device('dimas@kopisudut.id', 'rahasia123');
+
+    // manajer boleh melihat tetapi tidak mengubah
+    expect((await mgr.listTeam()).length, greaterThanOrEqualTo(3));
+    await expectLater(
+        mgr.createMember(name: 'X', email: 'x@y.id', role: 'cashier', password: 'sementara1'),
+        throwsA(isA<BusinessRuleException>()));
+
+    final email = 'e2e-${DateTime.now().microsecondsSinceEpoch}@kopisudut.id';
+    final m = await owner.createMember(
+        name: 'Budi E2E', email: email, role: 'cashier', password: 'sementara1');
+    expect((m.active, m.mustChangePassword, m.role), (true, true, 'cashier'));
+    await expectLater(
+        owner.createMember(name: 'Dup', email: email.toUpperCase(), role: 'cashier', password: 'sementara1'),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 409)));
+
+    final (budi, budiApi, budiTokens) = await device(email, 'sementara1');
+    expect(budi.mustChangePassword, isTrue);
+    final oldRefresh = (await budiTokens.read())!.refresh;
+
+    await expectLater(budi.changePassword('salah-salah', 'baruBARU99'),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 403)));
+    await budi.changePassword('sementara1', 'baruBARU99');
+    expect(budi.mustChangePassword, isFalse);
+    expect((await budiTokens.read())!.refresh, isNot(oldRefresh));
+    // token baru dari server langsung bisa dipakai
+    await budiApi.changes(SyncKind.product, null);
+    await expectLater(budiApi.refresh(oldRefresh), throwsA(isA<SyncException>()));
+    await device(email, 'baruBARU99'); // masuk dengan sandi baru
+
+    // kasir tidak boleh melihat tim
+    await expectLater(budi.listTeam(), throwsA(isA<BusinessRuleException>()));
+
+    // nonaktifkan: token yang masih berlaku langsung ditolak, masuk ulang gagal
+    await owner.updateMember(m.id, active: false);
+    await expectLater(budiApi.changes(SyncKind.product, null),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 401)));
+    await expectLater(device(email, 'baruBARU99'),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 401)));
+
+    // akun sendiri dan owner terakhir dilindungi di server
+    final me = (await owner.listTeam()).firstWhere((x) => x.email == 'owner@kopisudut.id');
+    await expectLater(owner.updateMember(me.id, active: false),
+        throwsA(isA<SyncException>().having((e) => e.status, 'status', 422)));
+
+    final log = (await owner.auditLog(limit: 20)).where((r) => r.isTeam).map((r) => r.title).toList();
+    expect(log.take(2), ['Akun dinonaktifkan', 'Anggota ditambahkan']);
+  }, skip: _url.isEmpty ? 'set --dart-define=E2E_API' : false);
 }

@@ -99,7 +99,7 @@ Proyek ini dibangun dari PRD "POS UMKM (Web + Mobile)". Ringkasnya:
 | QRIS | Simulasi | Pembayaran nyata butuh akun merchant dan server publik |
 | Audit log (layar) | Selesai | Retur/void disetujui dan penyesuaian stok; demo menampilkan dari satu perangkat |
 | Ekspor PDF laporan penjualan | Selesai | Dari layar Ringkasan penjualan (manajer/owner), dibagikan lewat share sheet atau diunduh di web |
-| Tim dan hak akses | Belum | Butuh server dan desain tambahan |
+| Tim dan hak akses | Selesai | Owner menambah, mengubah peran, menonaktifkan, dan mereset akun; kata sandi sementara wajib diganti; akun nonaktif ditolak seketika; tercatat di audit log. Demo: tim hanya di perangkat itu |
 | Penyesuaian stok dan riwayat pergerakan | Selesai | Owner/manajer, alasan wajib, tercatat di audit log server |
 
 **Web admin memakai Flutter, bukan Next.js.** PRD membayangkan web dan mobile terpisah. Di sini
@@ -125,7 +125,7 @@ bila aplikasi dibangun dengan `API_BASE_URL` dan API berjalan.
 - [x] Dasbor owner/manajer membaca transaksi semua perangkat lewat server (`GET /v1/transactions?since_rev=`)
 - [x] Penyesuaian stok manual dengan alasan dan riwayat pergerakan stok (peringatan stok rendah sudah ada di daftar produk)
 - [x] Web admin: layar audit log (retur/void disetujui, penyesuaian stok)
-- [ ] Web admin: tim dan akses (butuh server)
+- [x] Web admin: tim dan akses (owner mengelola akun, kata sandi sementara, nonaktifkan seketika)
 - [ ] QRIS (Midtrans/Xendit)
 - [x] Validasi pajak sesuai tarif tenant di server; kasir hanya membaca transaksinya sendiri
 - [x] Nomor transaksi unik lintas perangkat (TRX-K7Q-0042: kode perangkat + urutan; demo tetap TRX-0042)

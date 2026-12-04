@@ -91,6 +91,37 @@ abstract class CatalogAdminApi {
   Future<List<StockMove>> stockMovements({String? productId, int limit = 100});
 }
 
+/// Kelola tim (owner). Daftar boleh dibaca manajer. Server menolak peran lain dengan 403
+/// dan menjaga aturan: akun sendiri tidak boleh dinonaktifkan/diubah perannya, dan
+/// minimal satu owner aktif (422).
+abstract class TeamApi {
+  Future<List<TeamMember>> listTeam();
+
+  /// Akun baru memakai [password] sementara dan wajib menggantinya saat masuk.
+  Future<TeamMember> createMember({
+    required String name,
+    required String email,
+    required String role,
+    required String password,
+    String? pin,
+  });
+
+  /// Field null = tidak diubah. [password] = reset (kata sandi sementara baru).
+  Future<TeamMember> updateMember(
+    String id, {
+    String? name,
+    String? role,
+    bool? active,
+    String? password,
+    String? pin,
+  });
+}
+
+/// Akun sendiri. Mengganti kata sandi mencabut sesi lain dan mengembalikan token baru.
+abstract class AccountApi {
+  Future<AuthTokens> changePassword(String current, String next);
+}
+
 abstract class AuthApi {
   Future<(Session, AuthTokens)> login(String email, String password);
   Future<AuthTokens> refresh(String refreshToken);

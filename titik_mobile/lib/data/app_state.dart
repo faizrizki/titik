@@ -63,6 +63,8 @@ class AppState extends ChangeNotifier {
   /// Bila diisi, void/retur disetujui online: PIN manajer diverifikasi server.
   ReturnApi? returns;
   CatalogAdminApi? catalogAdmin;
+  TeamApi? team;
+  AccountApi? account;
   SyncService? sync;
 
   // ---------- data (hidrasi dari database lokal) ----------
@@ -1140,6 +1142,65 @@ class AppState extends ChangeNotifier {
 
   Future<List<StockMove>> stockMovements({String? productId, int limit = 100}) async =>
       _admin().stockMovements(productId: productId, limit: limit);
+
+  // ---------- tim & akun ----------
+
+  /// Owner mengelola tim; manajer hanya melihat daftar.
+  bool get canManageTeam => role == 'owner';
+  bool get canViewTeam => role == 'owner' || role == 'manager';
+
+  /// Kata sandi masih sementara dari owner: layar ganti kata sandi wajib dulu.
+  bool get mustChangePassword => session?.mustChangePassword ?? false;
+
+  TeamApi _team({bool manage = false}) {
+    if (manage ? !canManageTeam : !canViewTeam) {
+      throw BusinessRuleException(manage
+          ? 'Hanya owner yang boleh mengelola tim.'
+          : 'Hanya owner dan manajer yang boleh melihat tim.');
+    }
+    final t = team;
+    if (t == null) throw const BusinessRuleException('Pengelolaan tim belum tersedia.');
+    return t;
+  }
+
+  Future<List<TeamMember>> listTeam() async => _team().listTeam();
+
+  Future<TeamMember> createMember({
+    required String name,
+    required String email,
+    required String role,
+    required String password,
+    String? pin,
+  }) async =>
+      _team(manage: true)
+          .createMember(name: name, email: email, role: role, password: password, pin: pin);
+
+  Future<TeamMember> updateMember(
+    String id, {
+    String? name,
+    String? role,
+    bool? active,
+    String? password,
+    String? pin,
+  }) async =>
+      _team(manage: true).updateMember(id,
+          name: name, role: role, active: active, password: password, pin: pin);
+
+  /// Ganti kata sandi sendiri. Server mencabut sesi lain dan memberi token baru untuk
+  /// perangkat ini; tanda "wajib ganti" dihapus dari sesi.
+  Future<void> changePassword(String current, String next) async {
+    final api = account;
+    final s = session;
+    if (api == null || s == null) {
+      throw const BusinessRuleException('Ganti kata sandi belum tersedia.');
+    }
+    final tok = await api.changePassword(current, next);
+    await tokens.write(tok);
+    final updated = s.copyWith(mustChangePassword: false);
+    await store.apply([Op.put(T.meta, 'session', {'id': 'session', 'profile': updated.toJson()})]);
+    session = updated;
+    notifyListeners();
+  }
 
   /// Tes: memuat ulang dari database yang sama (simulasi aplikasi ditutup paksa).
   @visibleForTesting

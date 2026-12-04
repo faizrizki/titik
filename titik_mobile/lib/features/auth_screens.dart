@@ -39,9 +39,12 @@ class _SplashScreenState extends State<SplashScreen> {
           context,
           !s.loggedIn
               ? Routes.login
-              : s.shiftOpen
-                  ? Routes.catalog
-                  : Routes.openShift);
+              : s.mustChangePassword
+                  ? Routes.changePassword
+                  : s.shiftOpen
+                      ? Routes.catalog
+                      : Routes.openShift,
+          arguments: s.loggedIn && s.mustChangePassword ? true : null);
     });
   }
 
@@ -187,6 +190,10 @@ class _LoginScreenState extends State<LoginScreen> {
           _error = 'Katalog belum terunduh (${s.sync?.lastError ?? 'periksa koneksi'}). '
               'Tekan Masuk lagi saat online.';
         });
+        return;
+      }
+      if (s.mustChangePassword) {
+        Navigator.pushReplacementNamed(context, Routes.changePassword, arguments: true);
         return;
       }
       Navigator.pushReplacementNamed(

@@ -111,7 +111,7 @@ class ProfileScreen extends StatelessWidget {
               TkCard(
                 padding: EdgeInsets.zero,
                 child: _MenuRow(Icons.space_dashboard_outlined, 'Admin',
-                    value: 'Dasbor dan produk',
+                    value: 'Dasbor, produk, tim',
                     onTap: () => Navigator.pushNamed(context, Routes.admin)),
               ),
             ],
@@ -131,8 +131,7 @@ class ProfileScreen extends StatelessWidget {
               padding: EdgeInsets.zero,
               child: Column(children: [
                 _MenuRow(Icons.password_rounded, 'Ganti kata sandi',
-                    onTap: () => toast(context,
-                        'Kata sandi diubah oleh pemilik di dashboard web.')),
+                    onTap: () => Navigator.pushNamed(context, Routes.changePassword)),
                 const Divider(),
                 _MenuRow(Icons.help_outline_rounded, 'Bantuan',
                     onTap: () => toast(context, 'Hubungi manajer atau pemilik usaha.')),
