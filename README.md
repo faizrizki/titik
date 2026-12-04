@@ -98,7 +98,8 @@ Proyek ini dibangun dari PRD "POS UMKM (Web + Mobile)". Ringkasnya:
 | Autentikasi aman | Selesai | JWT pendek, refresh token berputar, pembatas login |
 | QRIS | Simulasi | Pembayaran nyata butuh akun merchant dan server publik |
 | Audit log (layar) | Selesai | Retur/void disetujui dan penyesuaian stok; demo menampilkan dari satu perangkat |
-| Tim dan hak akses, ekspor PDF | Belum | Butuh server dan desain tambahan |
+| Ekspor PDF laporan penjualan | Selesai | Dari layar Ringkasan penjualan (manajer/owner), dibagikan lewat share sheet atau diunduh di web |
+| Tim dan hak akses | Belum | Butuh server dan desain tambahan |
 | Penyesuaian stok dan riwayat pergerakan | Selesai | Owner/manajer, alasan wajib, tercatat di audit log server |
 
 **Web admin memakai Flutter, bukan Next.js.** PRD membayangkan web dan mobile terpisah. Di sini
