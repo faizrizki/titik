@@ -78,7 +78,7 @@ cd titik_mobile && flutter run --dart-define=API_BASE_URL=http://localhost:8080
 # Tanpa --dart-define, aplikasi jalan sepenuhnya offline dengan data demo.
 ```
 
-### Demo mode server dari laptop (3 perintah)
+### Demo mode server dari laptop (2 perintah)
 
 Demo live di GitHub Pages berjalan offline. Untuk mencoba alur server yang lengkap (sinkron,
 dasbor lintas perangkat, tim dan hak akses), jalankan di laptop. Tanpa hosting dan tanpa biaya:
